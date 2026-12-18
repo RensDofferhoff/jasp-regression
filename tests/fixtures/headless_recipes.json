@@ -1,0 +1,45 @@
+{
+  "default_dataset": "debug.csv",
+  "analyses": {
+    "Correlation": {
+      "options": {
+        "variables": ["contNormal", "contGamma", "contcor1"]
+      }
+    },
+    "RegressionLinear": {
+      "options": {
+        "dependent": "contNormal",
+        "covariates": ["contGamma", "contcor1"]
+      }
+    },
+    "RegressionLogistic": {
+      "options": {
+        "dependent": "contBinom",
+        "covariates": ["contNormal", "contGamma"]
+      }
+    },
+    "GeneralizedLinearModel": {
+      "options": {
+        "dependent": "contBinom",
+        "covariates": ["contNormal", "contGamma"]
+      }
+    },
+    "CorrelationBayesian": {
+      "options": {
+        "variables": ["contNormal", "contGamma"]
+      }
+    },
+    "RegressionLinearBayesian": {
+      "options": {
+        "dependent": "contNormal",
+        "covariates": ["contGamma", "contcor1"]
+      }
+    },
+    "RegressionLogisticBayesian": {
+      "options": {
+        "dependent": "contBinom",
+        "covariates": ["contNormal", "contGamma"]
+      }
+    }
+  }
+}

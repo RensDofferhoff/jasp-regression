@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "jasp-regression"
+version = "0.1.0"
+description = "Classical & Bayesian Correlation, Linear Regression, Logistic Regression, and GLM module for NEO JASP (Python SDK + jasp-graphs + jaspbayes-rs)."
+requires-python = ">=3.12"
+dependencies = [
+    "altair>=5.4",
+    "jasp-graphs",
+    "jasp-sdk",
+    "numpy>=2.0",
+    "polars>=1.15",
+    "scipy>=1.14",
+]
+
+[project.entry-points."jasp.modules"]
+jasp_regression = "jasp_regression:MODULE"
+
+[project.urls]
+Repository = "https://github.com/RensDofferhoff/jasp-regression"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jasp_regression"]

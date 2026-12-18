@@ -1,0 +1,24 @@
+{
+  "manifest_version": 1,
+  "name": "jaspRegressionNeo",
+  "title": "Regression (NEO)",
+  "version": "0.1.0",
+  "runtime": "python",
+  "package": "jasp_regression",
+  "protocol_version": 1,
+  "ui_api": 1,
+  "author": "JASP Team",
+  "maintainer": "JASP Team <info@jasp-stats.org>",
+  "website": "jasp-stats.org",
+  "license": "GPL (>= 2)",
+  "description": "Classical & Bayesian Correlation, Linear Regression, Logistic Regression, and GLM powered by NEO Python SDK, jasp-graphs, and jaspbayes-rs.",
+  "analyses": [
+    "Correlation",
+    "RegressionLinear",
+    "RegressionLogistic",
+    "GeneralizedLinearModel",
+    "CorrelationBayesian",
+    "RegressionLinearBayesian",
+    "RegressionLogisticBayesian"
+  ]
+}

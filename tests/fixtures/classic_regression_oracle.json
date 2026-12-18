@@ -1,0 +1,3610 @@
+{
+  "dataset": "debug.csv",
+  "rowCount": 100,
+  "cases": {
+    "correlation_full": {
+      "analysis": "Correlation",
+      "dataset": "debug.csv",
+      "status": "complete",
+      "options": {
+        "alternative": "twoSided",
+        "assumptionCheckMultivariateEnergy": false,
+        "assumptionCheckMultivariateMardia": false,
+        "assumptionCheckMultivariateRoyston": false,
+        "assumptionCheckMultivariateShapiro": false,
+        "assumptionCheckPairwiseEnergy": false,
+        "assumptionCheckPairwiseMardia": false,
+        "assumptionCheckPairwiseRoyston": false,
+        "assumptionCheckPairwiseShapiro": false,
+        "ci": true,
+        "ciBootstrap": false,
+        "ciBootstrapSamples": 1000,
+        "ciLevel": 0.95,
+        "covariance": false,
+        "crossProducts": false,
+        "effectSize": false,
+        "heatmapPlot": false,
+        "kendallsTauB": true,
+        "meansAndSd": false,
+        "naAction": "pairwise",
+        "pairwiseDisplay": false,
+        "partialOutVariables": [],
+        "pearson": true,
+        "plotHeight": 320,
+        "plotWidth": 480,
+        "sampleSize": true,
+        "scatterPlot": false,
+        "scatterPlotCi": false,
+        "scatterPlotCiLevel": 0.95,
+        "scatterPlotDensity": false,
+        "scatterPlotPredictionInterval": false,
+        "scatterPlotPredictionIntervalLevel": 0.95,
+        "scatterPlotStatistic": false,
+        "significanceFlagged": true,
+        "significanceReport": true,
+        "spearman": true,
+        "variables": [
+          "contNormal",
+          "contcor1",
+          "contcor2"
+        ],
+        "vovkSellke": true
+      },
+      "tables": {
+        "mainTable": {
+          "title": "Correlation Table",
+          "columns": [
+            {
+              "name": "var1",
+              "title": "",
+              "type": "string",
+              "overTitle": "Variable"
+            },
+            {
+              "name": "contNormal_sample.size",
+              "title": "n",
+              "type": "integer",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_pearson_estimate",
+              "title": "Pearson's r",
+              "type": "number",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_pearson_p.value",
+              "title": "p-value",
+              "type": "pvalue",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_pearson_vsmpr",
+              "title": "VS-MPR",
+              "type": "number",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_pearson_lower.ci",
+              "title": "Lower 95% CI",
+              "type": "number",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_pearson_upper.ci",
+              "title": "Upper 95% CI",
+              "type": "number",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_spearman_estimate",
+              "title": "Spearman's rho",
+              "type": "number",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_spearman_p.value",
+              "title": "p-value",
+              "type": "pvalue",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_spearman_vsmpr",
+              "title": "VS-MPR",
+              "type": "number",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_spearman_lower.ci",
+              "title": "Lower 95% CI",
+              "type": "number",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_spearman_upper.ci",
+              "title": "Upper 95% CI",
+              "type": "number",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_kendall_estimate",
+              "title": "Kendall's Tau B",
+              "type": "number",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_kendall_p.value",
+              "title": "p-value",
+              "type": "pvalue",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_kendall_vsmpr",
+              "title": "VS-MPR",
+              "type": "number",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_kendall_lower.ci",
+              "title": "Lower 95% CI",
+              "type": "number",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contNormal_kendall_upper.ci",
+              "title": "Upper 95% CI",
+              "type": "number",
+              "overTitle": "1. contNormal"
+            },
+            {
+              "name": "contcor1_sample.size",
+              "title": "n",
+              "type": "integer",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_pearson_estimate",
+              "title": "Pearson's r",
+              "type": "number",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_pearson_p.value",
+              "title": "p-value",
+              "type": "pvalue",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_pearson_vsmpr",
+              "title": "VS-MPR",
+              "type": "number",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_pearson_lower.ci",
+              "title": "Lower 95% CI",
+              "type": "number",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_pearson_upper.ci",
+              "title": "Upper 95% CI",
+              "type": "number",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_spearman_estimate",
+              "title": "Spearman's rho",
+              "type": "number",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_spearman_p.value",
+              "title": "p-value",
+              "type": "pvalue",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_spearman_vsmpr",
+              "title": "VS-MPR",
+              "type": "number",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_spearman_lower.ci",
+              "title": "Lower 95% CI",
+              "type": "number",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_spearman_upper.ci",
+              "title": "Upper 95% CI",
+              "type": "number",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_kendall_estimate",
+              "title": "Kendall's Tau B",
+              "type": "number",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_kendall_p.value",
+              "title": "p-value",
+              "type": "pvalue",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_kendall_vsmpr",
+              "title": "VS-MPR",
+              "type": "number",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_kendall_lower.ci",
+              "title": "Lower 95% CI",
+              "type": "number",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor1_kendall_upper.ci",
+              "title": "Upper 95% CI",
+              "type": "number",
+              "overTitle": "2. contcor1"
+            },
+            {
+              "name": "contcor2_sample.size",
+              "title": "n",
+              "type": "integer",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_pearson_estimate",
+              "title": "Pearson's r",
+              "type": "number",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_pearson_p.value",
+              "title": "p-value",
+              "type": "pvalue",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_pearson_vsmpr",
+              "title": "VS-MPR",
+              "type": "number",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_pearson_lower.ci",
+              "title": "Lower 95% CI",
+              "type": "number",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_pearson_upper.ci",
+              "title": "Upper 95% CI",
+              "type": "number",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_spearman_estimate",
+              "title": "Spearman's rho",
+              "type": "number",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_spearman_p.value",
+              "title": "p-value",
+              "type": "pvalue",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_spearman_vsmpr",
+              "title": "VS-MPR",
+              "type": "number",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_spearman_lower.ci",
+              "title": "Lower 95% CI",
+              "type": "number",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_spearman_upper.ci",
+              "title": "Upper 95% CI",
+              "type": "number",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_kendall_estimate",
+              "title": "Kendall's Tau B",
+              "type": "number",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_kendall_p.value",
+              "title": "p-value",
+              "type": "pvalue",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_kendall_vsmpr",
+              "title": "VS-MPR",
+              "type": "number",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_kendall_lower.ci",
+              "title": "Lower 95% CI",
+              "type": "number",
+              "overTitle": "3. contcor2"
+            },
+            {
+              "name": "contcor2_kendall_upper.ci",
+              "title": "Upper 95% CI",
+              "type": "number",
+              "overTitle": "3. contcor2"
+            }
+          ],
+          "rows": [
+            {
+              "contNormal_kendall_estimate": "—",
+              "contNormal_kendall_lower.ci": "—",
+              "contNormal_kendall_p.value": "—",
+              "contNormal_kendall_upper.ci": "—",
+              "contNormal_kendall_vsmpr": "—",
+              "contNormal_pearson_estimate": "—",
+              "contNormal_pearson_lower.ci": "—",
+              "contNormal_pearson_p.value": "—",
+              "contNormal_pearson_upper.ci": "—",
+              "contNormal_pearson_vsmpr": "—",
+              "contNormal_sample.size": "—",
+              "contNormal_spearman_estimate": "—",
+              "contNormal_spearman_lower.ci": "—",
+              "contNormal_spearman_p.value": "—",
+              "contNormal_spearman_upper.ci": "—",
+              "contNormal_spearman_vsmpr": "—",
+              "contcor1_kendall_estimate": 0.09575757575757576,
+              "contcor1_kendall_lower.ci": -0.037373139070618316,
+              "contcor1_kendall_p.value": 0.1580597127843899,
+              "contcor1_kendall_upper.ci": 0.22888829058576984,
+              "contcor1_kendall_vsmpr": 1.2616508533895163,
+              "contcor1_pearson_estimate": 0.16103192791031917,
+              "contcor1_pearson_lower.ci": -0.036541998123170154,
+              "contcor1_pearson_p.value": 0.10947931742905885,
+              "contcor1_pearson_upper.ci": 0.34649068783258263,
+              "contcor1_pearson_vsmpr": 1.519093342631471,
+              "contcor1_sample.size": 100.0,
+              "contcor1_spearman_estimate": 0.14283828382838284,
+              "contcor1_spearman_lower.ci": -0.055126463390286866,
+              "contcor1_spearman_p.value": 0.15605591742952776,
+              "contcor1_spearman_upper.ci": 0.32999796961689776,
+              "contcor1_spearman_vsmpr": 1.2690738463444522,
+              "contcor2_kendall_estimate": -0.0044444444444444444,
+              "contcor2_kendall_lower.ci": -0.13402924753347978,
+              "contcor2_kendall_p.value": 0.9477611219146415,
+              "contcor2_kendall_upper.ci": 0.1251403586445909,
+              "contcor2_kendall_vsmpr": 1.0,
+              "contcor2_pearson_estimate": 0.03193981989635662,
+              "contcor2_pearson_lower.ci": -0.16551667647120452,
+              "contcor2_pearson_p.value": 0.7524100843462911,
+              "contcor2_pearson_upper.ci": 0.22693425209001408,
+              "contcor2_pearson_vsmpr": 1.0,
+              "contcor2_sample.size": 100.0,
+              "contcor2_spearman_estimate": -0.0007800780078007801,
+              "contcor2_spearman_lower.ci": -0.19716798532447885,
+              "contcor2_spearman_p.value": 0.9938901948448232,
+              "contcor2_spearman_upper.ci": 0.1956680202128046,
+              "contcor2_spearman_vsmpr": 1.0,
+              "var1": "contNormal"
+            },
+            {
+              "contNormal_kendall_estimate": "",
+              "contNormal_kendall_lower.ci": "",
+              "contNormal_kendall_p.value": "",
+              "contNormal_kendall_upper.ci": "",
+              "contNormal_kendall_vsmpr": "",
+              "contNormal_pearson_estimate": "",
+              "contNormal_pearson_lower.ci": "",
+              "contNormal_pearson_p.value": "",
+              "contNormal_pearson_upper.ci": "",
+              "contNormal_pearson_vsmpr": "",
+              "contNormal_sample.size": "",
+              "contNormal_spearman_estimate": "",
+              "contNormal_spearman_lower.ci": "",
+              "contNormal_spearman_p.value": "",
+              "contNormal_spearman_upper.ci": "",
+              "contNormal_spearman_vsmpr": "",
+              "contcor1_kendall_estimate": "—",
+              "contcor1_kendall_lower.ci": "—",
+              "contcor1_kendall_p.value": "—",
+              "contcor1_kendall_upper.ci": "—",
+              "contcor1_kendall_vsmpr": "—",
+              "contcor1_pearson_estimate": "—",
+              "contcor1_pearson_lower.ci": "—",
+              "contcor1_pearson_p.value": "—",
+              "contcor1_pearson_upper.ci": "—",
+              "contcor1_pearson_vsmpr": "—",
+              "contcor1_sample.size": "—",
+              "contcor1_spearman_estimate": "—",
+              "contcor1_spearman_lower.ci": "—",
+              "contcor1_spearman_p.value": "—",
+              "contcor1_spearman_upper.ci": "—",
+              "contcor1_spearman_vsmpr": "—",
+              "contcor2_kendall_estimate": 0.503030303030303,
+              "contcor2_kendall_lower.ci": 0.40828680614717383,
+              "contcor2_kendall_p.value": 1.2115693015363395e-13,
+              "contcor2_kendall_upper.ci": 0.5977737999134323,
+              "contcor2_kendall_vsmpr": 102091978050.17258,
+              "contcor2_pearson_estimate": 0.6570100637123542,
+              "contcor2_pearson_lower.ci": 0.5288377610323066,
+              "contcor2_pearson_p.value": 1.1424100489757593e-13,
+              "contcor2_pearson_upper.ci": 0.7558825376642988,
+              "contcor2_pearson_vsmpr": 108058876213.75038,
+              "contcor2_sample.size": 100.0,
+              "contcor2_spearman_estimate": 0.6922772277227722,
+              "contcor2_spearman_lower.ci": 0.5738949259665088,
+              "contcor2_spearman_p.value": 0.0,
+              "contcor2_spearman_upper.ci": 0.7823189131678326,
+              "contcor2_spearman_vsmpr": "∞",
+              "var1": "contcor1"
+            },
+            {
+              "contNormal_kendall_estimate": "",
+              "contNormal_kendall_lower.ci": "",
+              "contNormal_kendall_p.value": "",
+              "contNormal_kendall_upper.ci": "",
+              "contNormal_kendall_vsmpr": "",
+              "contNormal_pearson_estimate": "",
+              "contNormal_pearson_lower.ci": "",
+              "contNormal_pearson_p.value": "",
+              "contNormal_pearson_upper.ci": "",
+              "contNormal_pearson_vsmpr": "",
+              "contNormal_sample.size": "",
+              "contNormal_spearman_estimate": "",
+              "contNormal_spearman_lower.ci": "",
+              "contNormal_spearman_p.value": "",
+              "contNormal_spearman_upper.ci": "",
+              "contNormal_spearman_vsmpr": "",
+              "contcor1_kendall_estimate": "",
+              "contcor1_kendall_lower.ci": "",
+              "contcor1_kendall_p.value": "",
+              "contcor1_kendall_upper.ci": "",
+              "contcor1_kendall_vsmpr": "",
+              "contcor1_pearson_estimate": "",
+              "contcor1_pearson_lower.ci": "",
+              "contcor1_pearson_p.value": "",
+              "contcor1_pearson_upper.ci": "",
+              "contcor1_pearson_vsmpr": "",
+              "contcor1_sample.size": "",
+              "contcor1_spearman_estimate": "",
+              "contcor1_spearman_lower.ci": "",
+              "contcor1_spearman_p.value": "",
+              "contcor1_spearman_upper.ci": "",
+              "contcor1_spearman_vsmpr": "",
+              "contcor2_kendall_estimate": "—",
+              "contcor2_kendall_lower.ci": "—",
+              "contcor2_kendall_p.value": "—",
+              "contcor2_kendall_upper.ci": "—",
+              "contcor2_kendall_vsmpr": "—",
+              "contcor2_pearson_estimate": "—",
+              "contcor2_pearson_lower.ci": "—",
+              "contcor2_pearson_p.value": "—",
+              "contcor2_pearson_upper.ci": "—",
+              "contcor2_pearson_vsmpr": "—",
+              "contcor2_sample.size": "—",
+              "contcor2_spearman_estimate": "—",
+              "contcor2_spearman_lower.ci": "—",
+              "contcor2_spearman_p.value": "—",
+              "contcor2_spearman_upper.ci": "—",
+              "contcor2_spearman_vsmpr": "—",
+              "var1": "contcor2"
+            }
+          ]
+        }
+      }
+    },
+    "correlation_partial": {
+      "analysis": "Correlation",
+      "dataset": "debug.csv",
+      "status": "complete",
+      "options": {
+        "alternative": "twoSided",
+        "assumptionCheckMultivariateEnergy": false,
+        "assumptionCheckMultivariateMardia": false,
+        "assumptionCheckMultivariateRoyston": false,
+        "assumptionCheckMultivariateShapiro": false,
+        "assumptionCheckPairwiseEnergy": false,
+        "assumptionCheckPairwiseMardia": false,
+        "assumptionCheckPairwiseRoyston": false,
+        "assumptionCheckPairwiseShapiro": false,
+        "ci": true,
+        "ciBootstrap": false,
+        "ciBootstrapSamples": 1000,
+        "ciLevel": 0.95,
+        "covariance": false,
+        "crossProducts": false,
+        "effectSize": false,
+        "heatmapPlot": false,
+        "kendallsTauB": true,
+        "meansAndSd": false,
+        "naAction": "pairwise",
+        "pairwiseDisplay": true,
+        "partialOutVariables": [
+          "contGamma"
+        ],
+        "pearson": true,
+        "plotHeight": 320,
+        "plotWidth": 480,
+        "sampleSize": true,
+        "scatterPlot": false,
+        "scatterPlotCi": false,
+        "scatterPlotCiLevel": 0.95,
+        "scatterPlotDensity": false,
+        "scatterPlotPredictionInterval": false,
+        "scatterPlotPredictionIntervalLevel": 0.95,
+        "scatterPlotStatistic": false,
+        "significanceFlagged": true,
+        "significanceReport": true,
+        "spearman": true,
+        "variables": [
+          "contNormal",
+          "contcor1",
+          "contcor2"
+        ],
+        "vovkSellke": true
+      },
+      "tables": {
+        "mainTable": {
+          "title": "Partial Correlation Table",
+          "columns": [
+            {
+              "name": "variable1",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "separator",
+              "title": "",
+              "type": "separator"
+            },
+            {
+              "name": "variable2",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "sample.size",
+              "title": "n",
+              "type": "integer"
+            },
+            {
+              "name": "pearson_estimate",
+              "title": "r",
+              "type": "number",
+              "overTitle": "Pearson"
+            },
+            {
+              "name": "pearson_p.value",
+              "title": "p",
+              "type": "pvalue",
+              "overTitle": "Pearson"
+            },
+            {
+              "name": "pearson_vsmpr",
+              "title": "VS-MPR",
+              "type": "number",
+              "overTitle": "Pearson"
+            },
+            {
+              "name": "pearson_lower.ci",
+              "title": "Lower 95% CI",
+              "type": "number",
+              "overTitle": "Pearson"
+            },
+            {
+              "name": "pearson_upper.ci",
+              "title": "Upper 95% CI",
+              "type": "number",
+              "overTitle": "Pearson"
+            },
+            {
+              "name": "spearman_estimate",
+              "title": "rho",
+              "type": "number",
+              "overTitle": "Spearman"
+            },
+            {
+              "name": "spearman_p.value",
+              "title": "p",
+              "type": "pvalue",
+              "overTitle": "Spearman"
+            },
+            {
+              "name": "spearman_vsmpr",
+              "title": "VS-MPR",
+              "type": "number",
+              "overTitle": "Spearman"
+            },
+            {
+              "name": "spearman_lower.ci",
+              "title": "Lower 95% CI",
+              "type": "number",
+              "overTitle": "Spearman"
+            },
+            {
+              "name": "spearman_upper.ci",
+              "title": "Upper 95% CI",
+              "type": "number",
+              "overTitle": "Spearman"
+            },
+            {
+              "name": "kendall_estimate",
+              "title": "tau B",
+              "type": "number",
+              "overTitle": "Kendall"
+            },
+            {
+              "name": "kendall_p.value",
+              "title": "p",
+              "type": "pvalue",
+              "overTitle": "Kendall"
+            },
+            {
+              "name": "kendall_vsmpr",
+              "title": "VS-MPR",
+              "type": "number",
+              "overTitle": "Kendall"
+            },
+            {
+              "name": "kendall_lower.ci",
+              "title": "Lower 95% CI",
+              "type": "number",
+              "overTitle": "Kendall"
+            },
+            {
+              "name": "kendall_upper.ci",
+              "title": "Upper 95% CI",
+              "type": "number",
+              "overTitle": "Kendall"
+            }
+          ],
+          "rows": [
+            {
+              "kendall_estimate": 0.09313612090710321,
+              "kendall_lower.ci": "",
+              "kendall_p.value": 0.17198208809489168,
+              "kendall_upper.ci": "",
+              "kendall_vsmpr": 1.215121173398148,
+              "pearson_estimate": 0.15392849925277488,
+              "pearson_lower.ci": "",
+              "pearson_p.value": 0.12820979268251054,
+              "pearson_upper.ci": "",
+              "pearson_vsmpr": 1.3969003039728252,
+              "sample.size": 100,
+              "separator": "-",
+              "spearman_estimate": 0.13900447619317383,
+              "spearman_lower.ci": "",
+              "spearman_p.value": 0.17000635234184755,
+              "spearman_upper.ci": "",
+              "spearman_vsmpr": 1.2212269709531312,
+              "variable1": "contNormal",
+              "variable2": "contcor1"
+            },
+            {
+              "kendall_estimate": -0.0060301501440894415,
+              "kendall_lower.ci": "",
+              "kendall_p.value": 0.9295321064914114,
+              "kendall_upper.ci": "",
+              "kendall_vsmpr": 1.0,
+              "pearson_estimate": 0.027987969215223243,
+              "pearson_lower.ci": "",
+              "pearson_p.value": 0.7833209012734794,
+              "pearson_upper.ci": "",
+              "pearson_vsmpr": 1.0,
+              "sample.size": 100,
+              "separator": "-",
+              "spearman_estimate": -0.0041600541276376355,
+              "spearman_lower.ci": "",
+              "spearman_p.value": 0.9674023250768822,
+              "spearman_upper.ci": "",
+              "spearman_vsmpr": 1.0,
+              "variable1": "contNormal",
+              "variable2": "contcor2"
+            },
+            {
+              "kendall_estimate": 0.5004633931905201,
+              "kendall_lower.ci": "",
+              "kendall_p.value": 2.1453638774364023e-13,
+              "kendall_upper.ci": "",
+              "kendall_vsmpr": 58784618324.68157,
+              "pearson_estimate": 0.6558728689117912,
+              "pearson_lower.ci": "",
+              "pearson_p.value": 1.7324442701510094e-13,
+              "pearson_upper.ci": "",
+              "pearson_vsmpr": 72266039143.21976,
+              "sample.size": 100,
+              "separator": "-",
+              "spearman_estimate": 0.6892397627044965,
+              "spearman_lower.ci": "",
+              "spearman_p.value": 3.090327159280537e-15,
+              "spearman_upper.ci": "",
+              "spearman_vsmpr": 3563018618162.723,
+              "variable1": "contcor1",
+              "variable2": "contcor2"
+            }
+          ]
+        }
+      }
+    },
+    "reg_linear_full": {
+      "analysis": "RegressionLinear",
+      "dataset": "debug.csv",
+      "status": "complete",
+      "options": {
+        "coefficientBootstrap": false,
+        "coefficientBootstrapSamples": 5000,
+        "coefficientCi": true,
+        "coefficientCiLevel": 0.95,
+        "coefficientEstimate": true,
+        "collinearityDiagnostic": false,
+        "collinearityStatistic": true,
+        "covarianceMatrix": false,
+        "covarianceRatio": false,
+        "covariates": [
+          "contcor1",
+          "contcor2"
+        ],
+        "dependent": "contNormal",
+        "descriptivePlotCiLevel": 0.95,
+        "descriptivePlotErrorBar": true,
+        "descriptivePlotErrorBarType": "ci",
+        "descriptivePlotHorizontalAxis": "",
+        "descriptivePlotScaleGroupingMethod": "sd",
+        "descriptivePlotScaleGroups": 3,
+        "descriptivePlotSeparateLines": "",
+        "descriptivePlotSeparatePlot": "",
+        "descriptives": true,
+        "dfbetas": false,
+        "dffits": false,
+        "equationTable": false,
+        "fChange": false,
+        "factors": [
+          "facGender"
+        ],
+        "interceptTerm": true,
+        "leverage": false,
+        "mahalanobis": false,
+        "marginalPlot": false,
+        "marginalPlotCi": false,
+        "marginalPlotCiLevel": 0.95,
+        "marginalPlotPredictionInterval": false,
+        "marginalPlotPredictionIntervalLevel": 0.95,
+        "method": "enter",
+        "modelAICBIC": false,
+        "modelFit": true,
+        "modelTerms": [
+          {
+            "components": [],
+            "name": "model0",
+            "title": "Model 0"
+          },
+          {
+            "components": [
+              [
+                "contcor1"
+              ],
+              [
+                "contcor2"
+              ],
+              [
+                "facGender"
+              ]
+            ],
+            "name": "model1",
+            "title": "Model 1"
+          }
+        ],
+        "naAction": "listwise",
+        "nested": true,
+        "optimizationPlot": false,
+        "optimizationPlotCustomParameterValues": [
+          {
+            "value": "",
+            "variable": [
+              "contcor1"
+            ]
+          },
+          {
+            "value": "",
+            "variable": [
+              "contcor2"
+            ]
+          },
+          {
+            "value": "",
+            "variable": [
+              "facGender"
+            ]
+          }
+        ],
+        "optimizationPlotCustomParameters": false,
+        "optimizationSolutionTable": false,
+        "partAndPartialCorrelation": true,
+        "partialResidualPlot": false,
+        "partialResidualPlotCi": false,
+        "partialResidualPlotCiLevel": 0.95,
+        "partialResidualPlotPredictionInterval": false,
+        "partialResidualPlotPredictionIntervalLevel": 0.95,
+        "plotHeight": 320,
+        "plotWidth": 480,
+        "predictionsSavedToData": false,
+        "predictionsSavedToDataColumn": "",
+        "qqPlotCi": false,
+        "qqPlotCiLevel": 0.95,
+        "quadraticTerms": false,
+        "rSquaredChange": true,
+        "residualCasewiseDiagnostic": false,
+        "residualCasewiseDiagnosticCooksDistanceThreshold": 1.0,
+        "residualCasewiseDiagnosticType": "outliersOutside",
+        "residualCasewiseDiagnosticZThreshold": 3.0,
+        "residualDurbinWatson": true,
+        "residualHistogramPlot": false,
+        "residualHistogramStandardizedPlot": true,
+        "residualQqPlot": false,
+        "residualStatistic": false,
+        "residualVsCovariatePlot": false,
+        "residualVsDependentPlot": false,
+        "residualVsFittedPlot": false,
+        "residualsSavedToData": false,
+        "residualsSavedToDataColumn": "",
+        "residualsSavedToDataType": "raw",
+        "responseOptimizerGoal": "maximize",
+        "responseOptimizerLowerBound": 0.0,
+        "responseOptimizerManualBounds": false,
+        "responseOptimizerManualTarget": false,
+        "responseOptimizerTarget": 0.5,
+        "responseOptimizerUpperBound": 1.0,
+        "responseOptimizerWeight": 1.0,
+        "steppingMethodCriteriaFEntry": 3.84,
+        "steppingMethodCriteriaFRemoval": 2.71,
+        "steppingMethodCriteriaPEntry": 0.05,
+        "steppingMethodCriteriaPRemoval": 0.1,
+        "steppingMethodCriteriaType": "pValue",
+        "vovkSellke": false,
+        "weights": ""
+      },
+      "tables": {
+        "modelContainer/collection/modelContainer_anovaTable": {
+          "title": "ANOVA",
+          "columns": [
+            {
+              "name": "model",
+              "title": "Model",
+              "type": "string"
+            },
+            {
+              "name": "cases",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "SS",
+              "title": "Sum of Squares",
+              "type": "number"
+            },
+            {
+              "name": "df",
+              "title": "df",
+              "type": "integer"
+            },
+            {
+              "name": "MS",
+              "title": "Mean Square",
+              "type": "number"
+            },
+            {
+              "name": "F",
+              "title": "F",
+              "type": "number"
+            },
+            {
+              "name": "p",
+              "title": "p",
+              "type": "pvalue"
+            }
+          ],
+          "rows": [
+            {
+              ".isNewGroup": true,
+              "F": 2.8565555487720493,
+              "MS": 3.029583840844253,
+              "SS": 9.088751522532759,
+              "cases": "Regression",
+              "df": 3.0,
+              "model": "M₁",
+              "p": 0.041103526886333085
+            },
+            {
+              ".isNewGroup": false,
+              "F": null,
+              "MS": 1.0605723533528286,
+              "SS": 101.81494592187155,
+              "cases": "Residual",
+              "df": 96.0,
+              "model": "M₁",
+              "p": null
+            },
+            {
+              ".isNewGroup": false,
+              "F": null,
+              "MS": null,
+              "SS": 110.90369744440432,
+              "cases": "Total",
+              "df": 99.0,
+              "model": "M₁",
+              "p": null
+            }
+          ]
+        },
+        "modelContainer/collection/modelContainer_coeffTable": {
+          "title": "Coefficients",
+          "columns": [
+            {
+              "name": "model",
+              "title": "Model",
+              "type": "string"
+            },
+            {
+              "name": "name",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "unstandCoeff",
+              "title": "Unstandardized",
+              "type": "number"
+            },
+            {
+              "name": "SE",
+              "title": "Standard Error",
+              "type": "number"
+            },
+            {
+              "name": "standCoeff",
+              "title": "Standardized",
+              "type": "number"
+            },
+            {
+              "name": "t",
+              "title": "t",
+              "type": "number"
+            },
+            {
+              "name": "p",
+              "title": "p",
+              "type": "pvalue"
+            },
+            {
+              "name": "lower",
+              "title": "Lower",
+              "type": "number",
+              "overTitle": "95% CI"
+            },
+            {
+              "name": "upper",
+              "title": "Upper",
+              "type": "number",
+              "overTitle": "95% CI"
+            },
+            {
+              "name": "tolerance",
+              "title": "Tolerance",
+              "type": "number",
+              "overTitle": "Collinearity Statistics"
+            },
+            {
+              "name": "VIF",
+              "title": "VIF",
+              "type": "number",
+              "overTitle": "Collinearity Statistics"
+            }
+          ],
+          "rows": [
+            {
+              ".isNewGroup": false,
+              "SE": 0.10584136091931624,
+              "VIF": null,
+              "lower": -0.39876081005508346,
+              "model": "M₀",
+              "name": "(Intercept)",
+              "p": 0.0775993871437191,
+              "standCoeff": null,
+              "t": -1.7833159541843449,
+              "tolerance": null,
+              "unstandCoeff": -0.18874858754000007,
+              "upper": 0.02126363497508335
+            },
+            {
+              ".isNewGroup": true,
+              "SE": 0.14721450602498024,
+              "VIF": null,
+              "lower": -0.7161922710399689,
+              "model": "M₁",
+              "name": "(Intercept)",
+              "p": 0.004904591477641635,
+              "standCoeff": null,
+              "t": -2.879972888540702,
+              "tolerance": null,
+              "unstandCoeff": -0.4239737861518549,
+              "upper": -0.1317553012637409
+            },
+            {
+              ".isNewGroup": false,
+              "SE": 0.13596354049947923,
+              "VIF": 1.7666981189812792,
+              "lower": -0.03122619368369256,
+              "model": "M₁",
+              "name": "contcor1",
+              "p": 0.08239483357327988,
+              "standCoeff": 0.2281572171063442,
+              "t": 1.7553183763093905,
+              "tolerance": 0.5660276587471685,
+              "unstandCoeff": 0.23865930114682193,
+              "upper": 0.5085447959773364
+            },
+            {
+              ".isNewGroup": false,
+              "SE": 0.13806642567912114,
+              "VIF": 1.7941868482562766,
+              "lower": -0.3687543928192242,
+              "model": "M₁",
+              "name": "contcor2",
+              "p": 0.49445232277507445,
+              "standCoeff": -0.0898397596240261,
+              "t": -0.6858633692615936,
+              "tolerance": 0.5573555513306063,
+              "unstandCoeff": -0.09469470389818743,
+              "upper": 0.17936498502284934
+            },
+            {
+              ".isNewGroup": false,
+              "SE": 0.20813158077043206,
+              "VIF": 1.021117389517406,
+              "lower": 0.0454281980421985,
+              "model": "M₁",
+              "name": "facGender (m)",
+              "p": 0.029968957667177595,
+              "standCoeff": null,
+              "t": 2.203251034304453,
+              "tolerance": 0.9793193322000066,
+              "unstandCoeff": 0.4585661206038752,
+              "upper": 0.8717040431655518
+            }
+          ]
+        },
+        "modelContainer/collection/modelContainer_descriptivesTable": {
+          "title": "Descriptives",
+          "columns": [
+            {
+              "name": "var",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "N",
+              "title": "N",
+              "type": "integer"
+            },
+            {
+              "name": "mean",
+              "title": "Mean",
+              "type": "number"
+            },
+            {
+              "name": "SD",
+              "title": "SD",
+              "type": "number"
+            },
+            {
+              "name": "SE",
+              "title": "SE",
+              "type": "number"
+            }
+          ],
+          "rows": [
+            {
+              "N": 100,
+              "SD": 1.0584136091931624,
+              "SE": 0.10584136091931624,
+              "mean": -0.18874858754,
+              "var": "contNormal"
+            },
+            {
+              "N": 100,
+              "SD": 1.0118386438768359,
+              "SE": 0.10118386438768359,
+              "mean": 0.05254867287000001,
+              "var": "contcor1"
+            },
+            {
+              "N": 100,
+              "SD": 1.004149338013102,
+              "SE": 0.1004149338013102,
+              "mean": 0.06968807083999999,
+              "var": "contcor2"
+            }
+          ]
+        },
+        "modelContainer/collection/modelContainer_partialCorTable": {
+          "title": "Part And Partial Correlations",
+          "columns": [
+            {
+              "name": "model",
+              "title": "Model",
+              "type": "string"
+            },
+            {
+              "name": "name",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "partial",
+              "title": "Partial",
+              "type": "number"
+            },
+            {
+              "name": "part",
+              "title": "Part",
+              "type": "number"
+            }
+          ],
+          "rows": [
+            {
+              ".isNewGroup": true,
+              "model": "M₁",
+              "name": "contcor1",
+              "part": 0.17165364805941194,
+              "partial": 0.1763438817189461
+            },
+            {
+              ".isNewGroup": false,
+              "model": "M₁",
+              "name": "contcor2",
+              "part": -0.06707099463722634,
+              "partial": -0.06982976004465645
+            },
+            {
+              ".isNewGroup": false,
+              "model": "M₁",
+              "name": "facGender",
+              "part": 0.21545725421287965,
+              "partial": 0.21938995567823083
+            }
+          ]
+        },
+        "modelContainer/collection/modelContainer_summaryTable": {
+          "title": "Model Summary - contNormal",
+          "columns": [
+            {
+              "name": "model",
+              "title": "Model",
+              "type": "string"
+            },
+            {
+              "name": "R",
+              "title": "R",
+              "type": "number"
+            },
+            {
+              "name": "R2",
+              "title": "R²",
+              "type": "number"
+            },
+            {
+              "name": "adjR2",
+              "title": "Adjusted R²",
+              "type": "number"
+            },
+            {
+              "name": "RMSE",
+              "title": "RMSE",
+              "type": "number"
+            },
+            {
+              "name": "R2c",
+              "title": "R² Change",
+              "type": "number"
+            },
+            {
+              "name": "df1",
+              "title": "df1",
+              "type": "integer"
+            },
+            {
+              "name": "df2",
+              "title": "df2",
+              "type": "integer"
+            },
+            {
+              "name": "p",
+              "title": "p",
+              "type": "pvalue"
+            },
+            {
+              "name": "DW_ac",
+              "title": "Autocorrelation",
+              "type": "number",
+              "overTitle": "Durbin-Watson"
+            },
+            {
+              "name": "DW",
+              "title": "Statistic",
+              "type": "number",
+              "overTitle": "Durbin-Watson"
+            },
+            {
+              "name": "DW_p",
+              "title": "p",
+              "type": "pvalue",
+              "overTitle": "Durbin-Watson"
+            }
+          ],
+          "rows": [
+            {
+              "DW": 2.238542969007525,
+              "DW_ac": -0.12797291118067727,
+              "DW_p": 0.22829453981532222,
+              "R": 0.0,
+              "R2": 0.0,
+              "R2c": 0.0,
+              "RMSE": 1.0584136091931624,
+              "adjR2": 0.0,
+              "df1": 0,
+              "df2": 99,
+              "model": "M₀",
+              "p": ""
+            },
+            {
+              "DW": 2.1309544493060146,
+              "DW_ac": -0.0703951625933019,
+              "DW_p": 0.4929905313242054,
+              "R": 0.2862721518239907,
+              "R2": 0.08195174490993797,
+              "R2c": 0.08195174490993797,
+              "RMSE": 1.0298409359473086,
+              "adjR2": 0.05326273693837347,
+              "df1": 3,
+              "df2": 96,
+              "model": "M₁",
+              "p": 0.041103526886333
+            }
+          ]
+        }
+      }
+    },
+    "reg_logistic_full": {
+      "analysis": "RegressionLogistic",
+      "dataset": "debug.csv",
+      "status": "complete",
+      "options": {
+        "accuracy": true,
+        "auc": true,
+        "brierScore": false,
+        "coefficientBootstrap": false,
+        "coefficientBootstrapSamples": 5000,
+        "coefficientCi": true,
+        "coefficientCiAsOddsRatio": true,
+        "coefficientCiLevel": 0.95,
+        "coefficientEstimate": true,
+        "coefficientStandardized": false,
+        "conditionalEstimatePlot": false,
+        "conditionalEstimatePlotCi": 0.95,
+        "conditionalEstimatePlotPoints": false,
+        "confusionMatrix": true,
+        "covarianceRatio": false,
+        "covariates": [
+          "contNormal",
+          "contcor1"
+        ],
+        "dependent": "contBinom",
+        "descriptives": true,
+        "dfbetas": false,
+        "dffits": false,
+        "fMeasure": false,
+        "factors": [
+          "facGender"
+        ],
+        "hMeasure": false,
+        "independentVsPredictedPlot": false,
+        "independentVsPredictedPlotIncludeInteractions": true,
+        "independentVsPredictedPlotUseLogit": true,
+        "interceptTerm": true,
+        "leverage": false,
+        "mahalanobis": false,
+        "method": "enter",
+        "modelTerms": [
+          {
+            "components": [],
+            "name": "model0",
+            "title": "Model 0"
+          },
+          {
+            "components": [
+              [
+                "facGender"
+              ],
+              [
+                "contNormal"
+              ],
+              [
+                "contcor1"
+              ]
+            ],
+            "name": "model1",
+            "title": "Model 1"
+          }
+        ],
+        "multicollinearity": true,
+        "nested": true,
+        "oddsRatio": true,
+        "plotHeight": 320,
+        "plotWidth": 480,
+        "precision": false,
+        "precisionRecallPlot": false,
+        "precisionRecallPlotCutoffLabel": false,
+        "precisionRecallPlotCutoffStep": 0.2,
+        "predictionsSavedToData": false,
+        "predictionsSavedToDataColumn": "",
+        "quadraticTerms": false,
+        "residualCasewiseDiagnostic": false,
+        "residualCasewiseDiagnosticCooksDistanceThreshold": 1.0,
+        "residualCasewiseDiagnosticType": "outliersOutside",
+        "residualCasewiseDiagnosticZThreshold": 3.0,
+        "residualStatistic": false,
+        "residualType": "deviance",
+        "residualVsFittedPlot": false,
+        "residualVsPredictorPlot": false,
+        "residualsSavedToData": false,
+        "residualsSavedToDataColumn": "",
+        "residualsSavedToDataType": "raw",
+        "robustSe": false,
+        "rocPlot": false,
+        "rocPlotCutoffLabel": false,
+        "rocPlotCutoffStep": 0.2,
+        "sensitivity": true,
+        "specificity": true,
+        "squaredPearsonResidualVsFittedPlot": false,
+        "vovkSellke": false,
+        "weights": ""
+      },
+      "tables": {
+        "estimatesTable": {
+          "title": "Coefficients",
+          "columns": [
+            {
+              "name": "model",
+              "title": "Model",
+              "type": "string"
+            },
+            {
+              "name": "param",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "est",
+              "title": "Estimate",
+              "type": "number"
+            },
+            {
+              "name": "se",
+              "title": "Standard Error",
+              "type": "number"
+            },
+            {
+              "name": "or",
+              "title": "Odds Ratio",
+              "type": "number"
+            },
+            {
+              "name": "zval",
+              "title": "z",
+              "type": "number"
+            },
+            {
+              "name": "waldsta",
+              "title": "Wald Statistic",
+              "type": "number",
+              "overTitle": "Wald Test"
+            },
+            {
+              "name": "walddf",
+              "title": "df",
+              "type": "integer",
+              "overTitle": "Wald Test"
+            },
+            {
+              "name": "pval",
+              "title": "p",
+              "type": "pvalue",
+              "overTitle": "Wald Test"
+            },
+            {
+              "name": "cilo",
+              "title": "Lower bound",
+              "type": "number",
+              "overTitle": "95% Confidence interval <br> (odds ratio scale)"
+            },
+            {
+              "name": "ciup",
+              "title": "Upper bound",
+              "type": "number",
+              "overTitle": "95% Confidence interval <br> (odds ratio scale)"
+            }
+          ],
+          "rows": [
+            {
+              ".isNewGroup": true,
+              "cilo": 0.4868096303926521,
+              "ciup": 1.0771679737312274,
+              "est": -0.32277339226305146,
+              "model": "M₀",
+              "or": 0.7241379310344824,
+              "param": "(Intercept)",
+              "pval": 0.11114324625874687,
+              "se": 0.20261022441009244,
+              "walddf": 1.0,
+              "waldsta": 2.5378896698784503,
+              "zval": -1.5930755380327857
+            },
+            {
+              ".isNewGroup": true,
+              "cilo": 0.5144333234525783,
+              "ciup": 1.6819130505968856,
+              "est": -0.07237873039625149,
+              "model": "M₁",
+              "or": 0.9301785422040333,
+              "param": "(Intercept)",
+              "pval": 0.8107161725946852,
+              "se": 0.30220483704106105,
+              "walddf": 1.0,
+              "waldsta": 0.057361315017795636,
+              "zval": -0.23950222340887709
+            },
+            {
+              ".isNewGroup": false,
+              "cilo": 0.2589441715940734,
+              "ciup": 1.3768960559978811,
+              "est": -0.515655531575736,
+              "model": "M₁",
+              "or": 0.5971090424633663,
+              "param": "facGender (m)",
+              "pval": 0.22640444623400374,
+              "se": 0.42627684448436437,
+              "walddf": 1.0,
+              "waldsta": 1.463308439325087,
+              "zval": -1.2096728645898802
+            },
+            {
+              ".isNewGroup": false,
+              "cilo": 0.6321634127267604,
+              "ciup": 1.4309261472633668,
+              "est": -0.050142731876875006,
+              "model": "M₁",
+              "or": 0.951093663428563,
+              "param": "contNormal",
+              "pval": 0.8098625683852696,
+              "se": 0.20840414679109875,
+              "walddf": 1.0,
+              "waldsta": 0.0578899628068423,
+              "zval": -0.2406033308307312
+            },
+            {
+              ".isNewGroup": false,
+              "cilo": 0.4577885582244007,
+              "ciup": 1.0578543369626703,
+              "est": -0.36255260925206706,
+              "model": "M₁",
+              "or": 0.695897702057975,
+              "param": "contcor1",
+              "pval": 0.08974429350939249,
+              "se": 0.21367497504244198,
+              "walddf": 1.0,
+              "waldsta": 2.8789541359960613,
+              "zval": -1.696748106230286
+            }
+          ]
+        },
+        "factorDescriptives": {
+          "title": "Factor Descriptives",
+          "columns": [
+            {
+              "name": "__facGender",
+              "title": "facGender",
+              "type": "string"
+            },
+            {
+              "name": "N",
+              "title": "N",
+              "type": "integer"
+            }
+          ],
+          "rows": [
+            {
+              ".isNewGroup": true,
+              "N": 50,
+              "__facGender": "f"
+            },
+            {
+              ".isNewGroup": false,
+              "N": 50,
+              "__facGender": "m"
+            }
+          ]
+        },
+        "modelSummary": {
+          "title": "Model Summary - contBinom",
+          "columns": [
+            {
+              "name": "mod",
+              "title": "Model",
+              "type": "string"
+            },
+            {
+              "name": "dev",
+              "title": "Deviance",
+              "type": "number"
+            },
+            {
+              "name": "aic",
+              "title": "AIC",
+              "type": "number"
+            },
+            {
+              "name": "bic",
+              "title": "BIC",
+              "type": "number"
+            },
+            {
+              "name": "dof",
+              "title": "df",
+              "type": "integer"
+            },
+            {
+              "name": "chi",
+              "title": "ΔΧ²",
+              "type": "number"
+            },
+            {
+              "name": "pvl",
+              "title": "p",
+              "type": "pvalue"
+            },
+            {
+              "name": "fad",
+              "title": "McFadden R²",
+              "type": "number"
+            },
+            {
+              "name": "nag",
+              "title": "Nagelkerke R²",
+              "type": "number"
+            },
+            {
+              "name": "tju",
+              "title": "Tjur R²",
+              "type": "number"
+            },
+            {
+              "name": "cas",
+              "title": "Cox & Snell R²",
+              "type": "number"
+            }
+          ],
+          "rows": [
+            {
+              "aic": 138.0584000384307,
+              "bic": 140.6635702244188,
+              "cas": null,
+              "chi": null,
+              "dev": 136.0584000384307,
+              "dof": 99,
+              "fad": 0.0,
+              "mod": "M₀",
+              "nag": null,
+              "pvl": null,
+              "tju": 0.0
+            },
+            {
+              "aic": 139.3256838264376,
+              "bic": 149.74636457038997,
+              "cas": 0.04622469261039448,
+              "chi": 4.732716211993107,
+              "dev": 131.3256838264376,
+              "dof": 96,
+              "fad": 0.03478444705109218,
+              "mod": "M₁",
+              "nag": 0.062172659317229775,
+              "pvl": 0.1924483372850918,
+              "tju": 0.04732619715338249
+            }
+          ]
+        },
+        "multicolliTable": {
+          "title": "Multicollinearity Diagnostics",
+          "columns": [
+            {
+              "name": "var",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "tolerance",
+              "title": "Tolerance",
+              "type": "number"
+            },
+            {
+              "name": "VIF",
+              "title": "VIF",
+              "type": "number"
+            }
+          ],
+          "rows": [
+            {
+              "VIF": 1.0536912988763574,
+              "tolerance": 0.9490445646332915,
+              "var": "facGender"
+            },
+            {
+              "VIF": 1.0628464510976037,
+              "tolerance": 0.9408696796863724,
+              "var": "contNormal"
+            },
+            {
+              "VIF": 1.0264366708235346,
+              "tolerance": 0.9742442260930488,
+              "var": "contcor1"
+            }
+          ]
+        },
+        "perfDiag/collection/perfDiag_confusionMatrix": {
+          "title": "Confusion matrix",
+          "columns": [
+            {
+              "name": "obs",
+              "title": "Observed",
+              "type": "string"
+            },
+            {
+              "name": "pred0",
+              "title": "0",
+              "type": "integer",
+              "overTitle": "Predicted"
+            },
+            {
+              "name": "pred1",
+              "title": "1",
+              "type": "integer",
+              "overTitle": "Predicted"
+            },
+            {
+              "name": "perCorrect",
+              "title": "% Correct",
+              "type": "number"
+            }
+          ],
+          "rows": [
+            {
+              "obs": "0",
+              "perCorrect": 81.03448275862068,
+              "pred0": 47,
+              "pred1": 11
+            },
+            {
+              "obs": "1",
+              "perCorrect": 33.33333333333333,
+              "pred0": 28,
+              "pred1": 14
+            },
+            {
+              "obs": "Overall % Correct",
+              "perCorrect": 61.0,
+              "pred0": "",
+              "pred1": ""
+            }
+          ]
+        },
+        "perfDiag/collection/perfDiag_performanceMetrics": {
+          "title": "Performance metrics",
+          "columns": [
+            {
+              "name": "met",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "val",
+              "title": "Value",
+              "type": "number"
+            }
+          ],
+          "rows": [
+            {
+              "met": "Accuracy",
+              "val": 0.61
+            },
+            {
+              "met": "AUC",
+              "val": 0.6338259441707718
+            },
+            {
+              "met": "Sensitivity",
+              "val": 0.3333333333333333
+            },
+            {
+              "met": "Specificity",
+              "val": 0.8103448275862069
+            }
+          ]
+        }
+      }
+    },
+    "glm_gaussian": {
+      "analysis": "GeneralizedLinearModel",
+      "dataset": "debug.csv",
+      "status": "complete",
+      "options": {
+        "coefficientCi": true,
+        "coefficientCiLevel": 0.95,
+        "coefficientEstimate": true,
+        "contrasts": [
+          {
+            "isContrast": false,
+            "levels": [
+              "1",
+              "2"
+            ],
+            "name": "facGender",
+            "values": [
+              "f",
+              "m"
+            ]
+          },
+          {
+            "isContrast": true,
+            "levels": [
+              "1",
+              "2"
+            ],
+            "name": "Contrast 1",
+            "values": [
+              0,
+              0
+            ]
+          }
+        ],
+        "covarianceRatio": false,
+        "covariates": [
+          "contcor1"
+        ],
+        "dependent": "contNormal",
+        "devianceGoodnessOfFit": true,
+        "devianceResidualQqPlot": false,
+        "devianceResidualVsFittedPlot": false,
+        "devianceResidualVsPredictorPlot": false,
+        "dfbetas": false,
+        "dffits": false,
+        "factors": [
+          "facGender"
+        ],
+        "family": "gaussian",
+        "interceptTerm": true,
+        "leverage": false,
+        "link": "identity",
+        "mahalanobis": false,
+        "marginalMeansCi": true,
+        "marginalMeansCiWidth": 0.95,
+        "marginalMeansComparison": false,
+        "marginalMeansComparisonWith": 0.0,
+        "marginalMeansContrast": false,
+        "marginalMeansPAdjustment": "holm",
+        "marginalMeansResponse": true,
+        "marginalMeansSd": 1.0,
+        "marginalMeansVars": [
+          "facGender"
+        ],
+        "modelTerms": [
+          {
+            "components": [
+              "contcor1"
+            ],
+            "isNuisance": false
+          },
+          {
+            "components": [
+              "facGender"
+            ],
+            "isNuisance": false
+          }
+        ],
+        "offset": "",
+        "otherGlmModel": "multinomialLogistic",
+        "partialResidualPlot": false,
+        "pearsonGoodnessOfFit": true,
+        "pearsonResidualQqPlot": false,
+        "pearsonResidualVsFittedPlot": false,
+        "pearsonResidualVsPredictorPlot": false,
+        "plotHeight": 320,
+        "plotWidth": 480,
+        "predictionsSavedToData": false,
+        "predictionsSavedToDataColumn": "",
+        "quantileResidualOutlierTable": false,
+        "quantileResidualOutlierTableTopN": 3,
+        "quantileResidualQqPlot": false,
+        "quantileResidualVsFittedPlot": false,
+        "quantileResidualVsPredictorPlot": false,
+        "residualCasewiseDiagnostic": false,
+        "residualCasewiseDiagnosticCooksDistanceThreshold": 1.0,
+        "residualCasewiseDiagnosticType": "outliersOutside",
+        "residualCasewiseDiagnosticZThreshold": 3.0,
+        "residualStatistic": false,
+        "residualsSavedToData": false,
+        "residualsSavedToDataColumn": "",
+        "residualsSavedToDataType": "raw",
+        "seed": 1,
+        "setSeed": false,
+        "standardizedResidualOutlierTable": false,
+        "standardizedResidualOutlierTableTopN": 3,
+        "studentizedResidualOutlierTable": false,
+        "studentizedResidualOutlierTableTopN": 3,
+        "tolerance": true,
+        "vif": true,
+        "weights": "",
+        "workingResponseVsLinearPredictorPlot": false
+      },
+      "tables": {
+        "diagnosticsContainer/collection/diagnosticsContainer_multicolliTable": {
+          "title": "Multicollinearity Diagnostics",
+          "columns": [
+            {
+              "name": "var",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "tolerance",
+              "title": "Tolerance",
+              "type": "number"
+            },
+            {
+              "name": "VIF",
+              "title": "VIF",
+              "type": "number"
+            }
+          ],
+          "rows": [
+            {
+              "VIF": 1.0013859177764817,
+              "tolerance": 0.9986160003332591,
+              "var": "contcor1"
+            },
+            {
+              "VIF": 1.0013859177764817,
+              "tolerance": 0.9986160003332591,
+              "var": "facGender"
+            }
+          ]
+        },
+        "emmContainer/collection/emmContainer_emmSummary": {
+          "title": "Estimated Marginal Means",
+          "columns": [
+            {
+              "name": "facGender",
+              "title": "facGender",
+              "type": "string"
+            },
+            {
+              "name": "estimate",
+              "title": "Estimate",
+              "type": "number"
+            },
+            {
+              "name": "se",
+              "title": "SE",
+              "type": "number"
+            },
+            {
+              "name": "lowerCI",
+              "title": "Lower",
+              "type": "number",
+              "overTitle": "95% CI"
+            },
+            {
+              "name": "upperCI",
+              "title": "Upper",
+              "type": "number",
+              "overTitle": "95% CI"
+            }
+          ],
+          "rows": [
+            {
+              "estimate": -0.42795338001315086,
+              "facGender": "f",
+              "lowerCI": -0.7163211412682359,
+              "se": 0.14529369298810274,
+              "upperCI": -0.13958561875806585
+            },
+            {
+              "estimate": 0.05045620493315124,
+              "facGender": "m",
+              "lowerCI": -0.237911556321934,
+              "se": 0.14529369298810285,
+              "upperCI": 0.33882396618823646
+            }
+          ]
+        },
+        "estimatesTable": {
+          "title": "Coefficients",
+          "columns": [
+            {
+              "name": "param",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "est",
+              "title": "Estimate",
+              "type": "number"
+            },
+            {
+              "name": "se",
+              "title": "Standard Error",
+              "type": "number"
+            },
+            {
+              "name": "testStat",
+              "title": "t",
+              "type": "number"
+            },
+            {
+              "name": "pval",
+              "title": "p",
+              "type": "pvalue"
+            },
+            {
+              "name": "ciLow",
+              "title": "Lower Bound",
+              "type": "number",
+              "overTitle": "95 % Confidence Interval"
+            },
+            {
+              "name": "ciUpp",
+              "title": "Upper Bound",
+              "type": "number",
+              "overTitle": "95 % Confidence Interval"
+            }
+          ],
+          "rows": [
+            {
+              "ciLow": -0.7225101637715942,
+              "ciUpp": -0.15202860602821863,
+              "est": -0.4372693848999057,
+              "param": "(Intercept)",
+              "pval": 0.003384210223751308,
+              "se": 0.14553368384400459,
+              "testStat": -3.0045922933456994
+            },
+            {
+              "ciLow": -0.02279555845361906,
+              "ciUpp": 0.37736226310862264,
+              "est": 0.1772833523275016,
+              "param": "contcor1",
+              "pval": 0.08562192185864284,
+              "se": 0.10208295272735507,
+              "testStat": 1.7366597222260318
+            },
+            {
+              "ciLow": 0.07554399983215501,
+              "ciUpp": 0.8812751700604512,
+              "est": 0.4784095849463021,
+              "param": "facGenderm",
+              "pval": 0.022017926960039694,
+              "se": 0.2055474428570629,
+              "testStat": 2.327489840284643
+            }
+          ]
+        },
+        "modelFitTable": {
+          "title": "Model Fit",
+          "columns": [
+            {
+              "name": "gofType",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "gof",
+              "title": "Statistic",
+              "type": "number"
+            },
+            {
+              "name": "dof",
+              "title": "df",
+              "type": "integer"
+            },
+            {
+              "name": "pval",
+              "title": "p",
+              "type": "pvalue"
+            }
+          ],
+          "rows": [
+            {
+              "dof": 97,
+              "gof": 102.31384823676139,
+              "gofType": "Deviance",
+              "pval": 0.3363545304799407
+            },
+            {
+              "dof": 97,
+              "gof": 102.31384823676139,
+              "gofType": "Pearson",
+              "pval": 0.3363545304799407
+            }
+          ]
+        },
+        "modelSummary": {
+          "title": "Model Summary - contNormal",
+          "columns": [
+            {
+              "name": "mod",
+              "title": "Model",
+              "type": "string"
+            },
+            {
+              "name": "dev",
+              "title": "Deviance",
+              "type": "number"
+            },
+            {
+              "name": "aic",
+              "title": "AIC",
+              "type": "number"
+            },
+            {
+              "name": "bic",
+              "title": "BIC",
+              "type": "number"
+            },
+            {
+              "name": "dof",
+              "title": "df",
+              "type": "integer"
+            },
+            {
+              "name": "chi",
+              "title": "Χ²",
+              "type": "number"
+            },
+            {
+              "name": "pvl",
+              "title": "p",
+              "type": "pvalue"
+            }
+          ],
+          "rows": [
+            {
+              "aic": 298.1369114568095,
+              "bic": 303.3472518287857,
+              "chi": "",
+              "dev": 110.90369744440434,
+              "dof": 99,
+              "mod": "H₀",
+              "pvl": ""
+            },
+            {
+              "aic": 294.07519131005927,
+              "bic": 304.4958720540116,
+              "chi": 8.589849207642956,
+              "dev": 102.31384823676139,
+              "dof": 97,
+              "mod": "H₁",
+              "pvl": 0.020041818343584483
+            }
+          ]
+        }
+      }
+    },
+    "glm_bernoulli": {
+      "analysis": "GeneralizedLinearModel",
+      "dataset": "debug.csv",
+      "status": "complete",
+      "options": {
+        "coefficientCi": true,
+        "coefficientCiLevel": 0.95,
+        "coefficientEstimate": true,
+        "contrasts": [
+          {
+            "isContrast": false,
+            "levels": [
+              "1",
+              "2"
+            ],
+            "name": "facGender",
+            "values": [
+              "f",
+              "m"
+            ]
+          },
+          {
+            "isContrast": true,
+            "levels": [
+              "1",
+              "2"
+            ],
+            "name": "Contrast 1",
+            "values": [
+              0,
+              0
+            ]
+          }
+        ],
+        "covarianceRatio": false,
+        "covariates": [
+          "contNormal"
+        ],
+        "dependent": "contBinom",
+        "devianceGoodnessOfFit": true,
+        "devianceResidualQqPlot": false,
+        "devianceResidualVsFittedPlot": false,
+        "devianceResidualVsPredictorPlot": false,
+        "dfbetas": false,
+        "dffits": false,
+        "factors": [
+          "facGender"
+        ],
+        "family": "bernoulli",
+        "interceptTerm": true,
+        "leverage": false,
+        "link": "logit",
+        "mahalanobis": false,
+        "marginalMeansCi": true,
+        "marginalMeansCiWidth": 0.95,
+        "marginalMeansComparison": false,
+        "marginalMeansComparisonWith": 0.0,
+        "marginalMeansContrast": false,
+        "marginalMeansPAdjustment": "holm",
+        "marginalMeansResponse": true,
+        "marginalMeansSd": 1.0,
+        "marginalMeansVars": [
+          "facGender"
+        ],
+        "modelTerms": [
+          {
+            "components": [
+              "contNormal"
+            ],
+            "isNuisance": false
+          },
+          {
+            "components": [
+              "facGender"
+            ],
+            "isNuisance": false
+          }
+        ],
+        "offset": "",
+        "otherGlmModel": "multinomialLogistic",
+        "partialResidualPlot": false,
+        "pearsonGoodnessOfFit": true,
+        "pearsonResidualQqPlot": false,
+        "pearsonResidualVsFittedPlot": false,
+        "pearsonResidualVsPredictorPlot": false,
+        "plotHeight": 320,
+        "plotWidth": 480,
+        "predictionsSavedToData": false,
+        "predictionsSavedToDataColumn": "",
+        "quantileResidualOutlierTable": false,
+        "quantileResidualOutlierTableTopN": 3,
+        "quantileResidualQqPlot": false,
+        "quantileResidualVsFittedPlot": false,
+        "quantileResidualVsPredictorPlot": false,
+        "residualCasewiseDiagnostic": false,
+        "residualCasewiseDiagnosticCooksDistanceThreshold": 1.0,
+        "residualCasewiseDiagnosticType": "outliersOutside",
+        "residualCasewiseDiagnosticZThreshold": 3.0,
+        "residualStatistic": false,
+        "residualsSavedToData": false,
+        "residualsSavedToDataColumn": "",
+        "residualsSavedToDataType": "raw",
+        "seed": 1,
+        "setSeed": false,
+        "standardizedResidualOutlierTable": false,
+        "standardizedResidualOutlierTableTopN": 3,
+        "studentizedResidualOutlierTable": false,
+        "studentizedResidualOutlierTableTopN": 3,
+        "tolerance": true,
+        "vif": true,
+        "weights": "",
+        "workingResponseVsLinearPredictorPlot": false
+      },
+      "tables": {
+        "diagnosticsContainer/collection/diagnosticsContainer_multicolliTable": {
+          "title": "Multicollinearity Diagnostics",
+          "columns": [
+            {
+              "name": "var",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "tolerance",
+              "title": "Tolerance",
+              "type": "number"
+            },
+            {
+              "name": "VIF",
+              "title": "VIF",
+              "type": "number"
+            }
+          ],
+          "rows": [
+            {
+              "VIF": 1.045311875269518,
+              "tolerance": 0.9566522907263106,
+              "var": "contNormal"
+            },
+            {
+              "VIF": 1.045311875269518,
+              "tolerance": 0.9566522907263106,
+              "var": "facGender"
+            }
+          ]
+        },
+        "emmContainer/collection/emmContainer_emmSummary": {
+          "title": "Estimated Marginal Means",
+          "columns": [
+            {
+              "name": "facGender",
+              "title": "facGender",
+              "type": "string"
+            },
+            {
+              "name": "estimate",
+              "title": "Estimate",
+              "type": "number"
+            },
+            {
+              "name": "se",
+              "title": "SE",
+              "type": "number"
+            },
+            {
+              "name": "lowerCI",
+              "title": "Lower",
+              "type": "number",
+              "overTitle": "95% CI"
+            },
+            {
+              "name": "upperCI",
+              "title": "Upper",
+              "type": "number",
+              "overTitle": "95% CI"
+            }
+          ],
+          "rows": [
+            {
+              "estimate": 0.4739176882021036,
+              "facGender": "f",
+              "lowerCI": 0.33900813584452266,
+              "se": 0.07165445267833154,
+              "upperCI": 0.6127459219949155
+            },
+            {
+              "estimate": 0.3651311056727023,
+              "facGender": "m",
+              "lowerCI": 0.24294505703839078,
+              "se": 0.06900488941911417,
+              "upperCI": 0.5075685361449178
+            }
+          ]
+        },
+        "estimatesTable": {
+          "title": "Coefficients",
+          "columns": [
+            {
+              "name": "param",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "est",
+              "title": "Estimate",
+              "type": "number"
+            },
+            {
+              "name": "se",
+              "title": "Standard Error",
+              "type": "number"
+            },
+            {
+              "name": "testStat",
+              "title": "z",
+              "type": "number"
+            },
+            {
+              "name": "pval",
+              "title": "p",
+              "type": "pvalue"
+            },
+            {
+              "name": "ciLow",
+              "title": "Lower Bound",
+              "type": "number",
+              "overTitle": "95 % Confidence Interval"
+            },
+            {
+              "name": "ciUpp",
+              "title": "Upper Bound",
+              "type": "number",
+              "overTitle": "95 % Confidence Interval"
+            }
+          ],
+          "rows": [
+            {
+              "ciLow": -0.7122437233150054,
+              "ciUpp": 0.4565030644115544,
+              "est": -0.12403821851448146,
+              "param": "(Intercept)",
+              "pval": 0.6753256291337733,
+              "se": 0.2961398239373929,
+              "testStat": -0.4188501798417509
+            },
+            {
+              "ciLow": -0.5135675345498422,
+              "ciUpp": 0.28858712865678915,
+              "est": -0.10391698820538113,
+              "param": "contNormal",
+              "pval": 0.6068170010252263,
+              "se": 0.20192866609334034,
+              "testStat": -0.514622268426941
+            },
+            {
+              "ciLow": -1.278138601008055,
+              "ciUpp": 0.36837968915504815,
+              "est": -0.4487379954683753,
+              "param": "facGenderm",
+              "pval": 0.2833640393570043,
+              "se": 0.4182894836881986,
+              "testStat": -1.0727929172679693
+            }
+          ]
+        },
+        "modelFitTable": {
+          "title": "Model Fit",
+          "columns": [
+            {
+              "name": "gofType",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "gof",
+              "title": "Statistic",
+              "type": "number"
+            },
+            {
+              "name": "dof",
+              "title": "df",
+              "type": "integer"
+            },
+            {
+              "name": "pval",
+              "title": "p",
+              "type": "pvalue"
+            }
+          ],
+          "rows": [
+            {
+              "dof": 97,
+              "gof": 134.3090464474266,
+              "gofType": "Deviance",
+              "pval": 0.00728731061648664
+            },
+            {
+              "dof": 97,
+              "gof": 100.06575306170417,
+              "gofType": "Pearson",
+              "pval": 0.39527594248311815
+            }
+          ]
+        },
+        "modelSummary": {
+          "title": "Model Summary - contBinom",
+          "columns": [
+            {
+              "name": "mod",
+              "title": "Model",
+              "type": "string"
+            },
+            {
+              "name": "dev",
+              "title": "Deviance",
+              "type": "number"
+            },
+            {
+              "name": "aic",
+              "title": "AIC",
+              "type": "number"
+            },
+            {
+              "name": "bic",
+              "title": "BIC",
+              "type": "number"
+            },
+            {
+              "name": "dof",
+              "title": "df",
+              "type": "integer"
+            },
+            {
+              "name": "chi",
+              "title": "Χ²",
+              "type": "number"
+            },
+            {
+              "name": "pvl",
+              "title": "p",
+              "type": "pvalue"
+            }
+          ],
+          "rows": [
+            {
+              "aic": 138.0584000384307,
+              "bic": 140.6635702244188,
+              "chi": "",
+              "dev": 136.0584000384307,
+              "dof": 99,
+              "mod": "H₀",
+              "pvl": ""
+            },
+            {
+              "aic": 140.3090464474266,
+              "bic": 148.12455700539087,
+              "chi": 1.749353591004109,
+              "dev": 134.3090464474266,
+              "dof": 97,
+              "mod": "H₁",
+              "pvl": 0.41699677313357963
+            }
+          ]
+        }
+      }
+    },
+    "glm_gamma": {
+      "analysis": "GeneralizedLinearModel",
+      "dataset": "debug.csv",
+      "status": "complete",
+      "options": {
+        "coefficientCi": true,
+        "coefficientCiLevel": 0.95,
+        "coefficientEstimate": true,
+        "contrasts": [],
+        "covarianceRatio": false,
+        "covariates": [
+          "contNormal"
+        ],
+        "dependent": "contGamma",
+        "devianceGoodnessOfFit": true,
+        "devianceResidualQqPlot": false,
+        "devianceResidualVsFittedPlot": false,
+        "devianceResidualVsPredictorPlot": false,
+        "dfbetas": false,
+        "dffits": false,
+        "factors": [],
+        "family": "gamma",
+        "interceptTerm": true,
+        "leverage": false,
+        "link": "log",
+        "mahalanobis": false,
+        "marginalMeansCi": false,
+        "marginalMeansCiWidth": 0.95,
+        "marginalMeansComparison": false,
+        "marginalMeansComparisonWith": 0.0,
+        "marginalMeansContrast": false,
+        "marginalMeansPAdjustment": "holm",
+        "marginalMeansResponse": true,
+        "marginalMeansSd": 1.0,
+        "marginalMeansVars": [],
+        "modelTerms": [
+          {
+            "components": [
+              "contNormal"
+            ],
+            "isNuisance": false
+          }
+        ],
+        "offset": "",
+        "otherGlmModel": "multinomialLogistic",
+        "partialResidualPlot": false,
+        "pearsonGoodnessOfFit": true,
+        "pearsonResidualQqPlot": false,
+        "pearsonResidualVsFittedPlot": false,
+        "pearsonResidualVsPredictorPlot": false,
+        "plotHeight": 320,
+        "plotWidth": 480,
+        "predictionsSavedToData": false,
+        "predictionsSavedToDataColumn": "",
+        "quantileResidualOutlierTable": false,
+        "quantileResidualOutlierTableTopN": 3,
+        "quantileResidualQqPlot": false,
+        "quantileResidualVsFittedPlot": false,
+        "quantileResidualVsPredictorPlot": false,
+        "residualCasewiseDiagnostic": false,
+        "residualCasewiseDiagnosticCooksDistanceThreshold": 1.0,
+        "residualCasewiseDiagnosticType": "outliersOutside",
+        "residualCasewiseDiagnosticZThreshold": 3.0,
+        "residualStatistic": false,
+        "residualsSavedToData": false,
+        "residualsSavedToDataColumn": "",
+        "residualsSavedToDataType": "raw",
+        "seed": 1,
+        "setSeed": false,
+        "standardizedResidualOutlierTable": false,
+        "standardizedResidualOutlierTableTopN": 3,
+        "studentizedResidualOutlierTable": false,
+        "studentizedResidualOutlierTableTopN": 3,
+        "tolerance": false,
+        "vif": false,
+        "weights": "",
+        "workingResponseVsLinearPredictorPlot": false
+      },
+      "tables": {
+        "estimatesTable": {
+          "title": "Coefficients",
+          "columns": [
+            {
+              "name": "param",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "est",
+              "title": "Estimate",
+              "type": "number"
+            },
+            {
+              "name": "se",
+              "title": "Standard Error",
+              "type": "number"
+            },
+            {
+              "name": "testStat",
+              "title": "t",
+              "type": "number"
+            },
+            {
+              "name": "pval",
+              "title": "p",
+              "type": "pvalue"
+            },
+            {
+              "name": "ciLow",
+              "title": "Lower Bound",
+              "type": "number",
+              "overTitle": "95 % Confidence Interval"
+            },
+            {
+              "name": "ciUpp",
+              "title": "Upper Bound",
+              "type": "number",
+              "overTitle": "95 % Confidence Interval"
+            }
+          ],
+          "rows": [
+            {
+              "ciLow": 0.5519317860897462,
+              "ciUpp": 0.8530455190228794,
+              "est": 0.6985609805753388,
+              "param": "(Intercept)",
+              "pval": 9.372683872903819e-15,
+              "se": 0.07651621373243302,
+              "testStat": 9.129581124049254
+            },
+            {
+              "ciLow": -0.20268655402103286,
+              "ciUpp": 0.10453654626300181,
+              "est": -0.051508265986243196,
+              "param": "contNormal",
+              "pval": 0.4731068263122852,
+              "se": 0.07151788266887264,
+              "testStat": -0.7202151974314753
+            }
+          ]
+        },
+        "modelFitTable": {
+          "title": "Model Fit",
+          "columns": [
+            {
+              "name": "gofType",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "gof",
+              "title": "Statistic",
+              "type": "number"
+            },
+            {
+              "name": "dof",
+              "title": "df",
+              "type": "integer"
+            },
+            {
+              "name": "pval",
+              "title": "p",
+              "type": "pvalue"
+            }
+          ],
+          "rows": [
+            {
+              "dof": 98,
+              "gof": 56.83163747683343,
+              "gofType": "Deviance",
+              "pval": 0.9997170676005416
+            },
+            {
+              "dof": 98,
+              "gof": 55.59060467008267,
+              "gofType": "Pearson",
+              "pval": 0.9998261720909838
+            }
+          ]
+        },
+        "modelSummary": {
+          "title": "Model Summary - contGamma",
+          "columns": [
+            {
+              "name": "mod",
+              "title": "Model",
+              "type": "string"
+            },
+            {
+              "name": "dev",
+              "title": "Deviance",
+              "type": "number"
+            },
+            {
+              "name": "aic",
+              "title": "AIC",
+              "type": "number"
+            },
+            {
+              "name": "bic",
+              "title": "BIC",
+              "type": "number"
+            },
+            {
+              "name": "dof",
+              "title": "df",
+              "type": "integer"
+            },
+            {
+              "name": "chi",
+              "title": "Χ²",
+              "type": "number"
+            },
+            {
+              "name": "pvl",
+              "title": "p",
+              "type": "pvalue"
+            }
+          ],
+          "rows": [
+            {
+              "aic": 325.9468783082916,
+              "bic": 331.1572186802678,
+              "chi": "",
+              "dev": 57.073669154340976,
+              "dof": 99,
+              "mod": "H₀",
+              "pvl": ""
+            },
+            {
+              "aic": 327.48272123550277,
+              "bic": 335.29823179346704,
+              "chi": 0.24203167750754773,
+              "dev": 56.83163747683343,
+              "dof": 98,
+              "mod": "H₁",
+              "pvl": 0.5151547287064663
+            }
+          ]
+        }
+      }
+    },
+    "cor_bayesian_full": {
+      "analysis": "CorrelationBayesian",
+      "dataset": "debug.csv",
+      "status": "complete",
+      "options": {
+        "alternative": "twoSided",
+        "bayesFactorReport": true,
+        "bayesFactorType": "BF10",
+        "bfRobustnessPlot": false,
+        "bfRobustnessPlotAdditionalInfo": true,
+        "bfSequentialPlot": false,
+        "bfSequentialPlotAdditionalInfo": true,
+        "ci": true,
+        "ciLevel": 0.95,
+        "kendall": true,
+        "linearityTest": false,
+        "matrixPlot": false,
+        "matrixPlotDensity": false,
+        "matrixPlotPosterior": false,
+        "naAction": "pairwise",
+        "pairsMethod": "pearson",
+        "pairwiseDisplay": false,
+        "pearson": true,
+        "plotHeight": 320,
+        "plotWidth": 480,
+        "posteriorMedian": false,
+        "priorPosteriorPlot": false,
+        "priorPosteriorPlotAdditionalEstimationInfo": true,
+        "priorPosteriorPlotAdditionalTestingInfo": true,
+        "priorWidth": 1,
+        "sampleSize": true,
+        "scatterPlot": true,
+        "scatterPlotAdditionalInfo": false,
+        "seed": 1,
+        "setSeed": false,
+        "spearman": false,
+        "supportCorrelationFlagged": false,
+        "variablePairs": [],
+        "variables": [
+          "contNormal",
+          "contcor1",
+          "contcor2"
+        ]
+      },
+      "tables": {
+        "corBayesTable": {
+          "title": "Bayesian Correlation Table",
+          "columns": [
+            {
+              "name": "variable",
+              "title": "Variable",
+              "type": "string"
+            },
+            {
+              "name": "itemColumn",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "contNormal",
+              "title": "contNormal",
+              "type": "number"
+            },
+            {
+              "name": "contcor1",
+              "title": "contcor1",
+              "type": "number"
+            },
+            {
+              "name": "contcor2",
+              "title": "contcor2",
+              "type": "number"
+            }
+          ],
+          "rows": [
+            {
+              ".isNewGroup": true,
+              "contNormal": "—",
+              "contcor1": null,
+              "contcor2": null,
+              "itemColumn": "n",
+              "variable": "1. contNormal"
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": "—",
+              "contcor1": null,
+              "contcor2": null,
+              "itemColumn": "Pearson's r",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": "—",
+              "contcor1": null,
+              "contcor2": null,
+              "itemColumn": "BF₁₀",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": "—",
+              "contcor1": null,
+              "contcor2": null,
+              "itemColumn": "Upper 95% CI",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": "—",
+              "contcor1": null,
+              "contcor2": null,
+              "itemColumn": "Lower 95% CI",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": "—",
+              "contcor1": null,
+              "contcor2": null,
+              "itemColumn": "Kendall's tau",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": "—",
+              "contcor1": null,
+              "contcor2": null,
+              "itemColumn": "BF₁₀",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": "—",
+              "contcor1": null,
+              "contcor2": null,
+              "itemColumn": "Upper 95% CI",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": "—",
+              "contcor1": null,
+              "contcor2": null,
+              "itemColumn": "Lower 95% CI",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": true,
+              "contNormal": 100.0,
+              "contcor1": "—",
+              "contcor2": null,
+              "itemColumn": "n",
+              "variable": "2. contcor1"
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": 0.16103192791031914,
+              "contcor1": "—",
+              "contcor2": null,
+              "itemColumn": "Pearson's r",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": 0.44174427476063266,
+              "contcor1": "—",
+              "contcor2": null,
+              "itemColumn": "BF₁₀",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": 0.34188759990066253,
+              "contcor1": "—",
+              "contcor2": null,
+              "itemColumn": "Upper 95% CI",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": -0.03631253415163771,
+              "contcor1": "—",
+              "contcor2": null,
+              "itemColumn": "Lower 95% CI",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": 0.09575757575757576,
+              "contcor1": "—",
+              "contcor2": null,
+              "itemColumn": "Kendall's tau",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": 0.349665064522999,
+              "contcor1": "—",
+              "contcor2": null,
+              "itemColumn": "BF₁₀",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": 0.22261130565282627,
+              "contcor1": "—",
+              "contcor2": null,
+              "itemColumn": "Upper 95% CI",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": -0.03701850925462735,
+              "contcor1": "—",
+              "contcor2": null,
+              "itemColumn": "Lower 95% CI",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": true,
+              "contNormal": 100.0,
+              "contcor1": 100.0,
+              "contcor2": "—",
+              "itemColumn": "n",
+              "variable": "3. contcor2"
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": 0.031939819896356615,
+              "contcor1": 0.6570100637123542,
+              "contcor2": "—",
+              "itemColumn": "Pearson's r",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": 0.13130185161221938,
+              "contcor1": 76607585838.88344,
+              "contcor2": "—",
+              "itemColumn": "BF₁₀",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": 0.2237404231606439,
+              "contcor1": 0.7514009527089531,
+              "contcor2": "—",
+              "itemColumn": "Upper 95% CI",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": -0.16320644019459052,
+              "contcor1": 0.5216610151180836,
+              "contcor2": "—",
+              "itemColumn": "Lower 95% CI",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": -0.0044444444444444444,
+              "contcor1": 0.503030303030303,
+              "contcor2": "—",
+              "itemColumn": "Kendall's tau",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": 0.13080646001125604,
+              "contcor1": 81261422999.17172,
+              "contcor2": "—",
+              "itemColumn": "BF₁₀",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": 0.1255627813906952,
+              "contcor1": 0.6163081540770383,
+              "contcor2": "—",
+              "itemColumn": "Upper 95% CI",
+              "variable": ""
+            },
+            {
+              ".isNewGroup": false,
+              "contNormal": -0.13456728364182102,
+              "contcor1": 0.3576788394197097,
+              "contcor2": "—",
+              "itemColumn": "Lower 95% CI",
+              "variable": ""
+            }
+          ]
+        }
+      }
+    },
+    "reg_linear_bayes": {
+      "analysis": "RegressionLinearBayesian",
+      "dataset": "debug.csv",
+      "status": "complete",
+      "options": {
+        "bayesFactorOrder": "bestModelTop",
+        "bayesFactorType": "BF10",
+        "bernoulliParam": 0.5,
+        "betaBinomialParamA": 1.0,
+        "betaBinomialParamB": 1.0,
+        "castilloParamU": 1.0,
+        "covariates": [
+          "contcor1",
+          "contcor2"
+        ],
+        "dependent": "contNormal",
+        "descriptives": true,
+        "effectsType": "allModels",
+        "gPriorAlpha": 3.0,
+        "inclusionProbabilitiesPlot": false,
+        "jzsRScale": 0.354,
+        "logPosteriorOddsPlot": false,
+        "marginalPosteriorPlot": false,
+        "modelComplexityPlot": false,
+        "modelPrior": "betaBinomial",
+        "modelProbabilitiesPlot": false,
+        "modelTerms": [
+          {
+            "components": [
+              "contcor1"
+            ],
+            "isNuisance": false
+          },
+          {
+            "components": [
+              "contcor2"
+            ],
+            "isNuisance": false
+          }
+        ],
+        "modelsShown": "limited",
+        "numModelsShown": 10,
+        "numberOfModels": 0,
+        "numericalAccuracy": 1000,
+        "plotHeight": 320,
+        "plotWidth": 480,
+        "posteriorSummaryPlot": false,
+        "posteriorSummaryPlotCiLevel": 0.95,
+        "posteriorSummaryPlotWithoutIntercept": false,
+        "posteriorSummaryTable": true,
+        "priorRegressionCoefficients": "jzs",
+        "qqPlot": false,
+        "residualSdsSavedToData": false,
+        "residualSdsSavedToDataColumn": "",
+        "residualsSavedToData": false,
+        "residualsSavedToDataColumn": "",
+        "residualsVsFittedPlot": false,
+        "samples": 0,
+        "samplingMethod": "bas",
+        "seed": 1,
+        "setSeed": true,
+        "summaryType": "averaged",
+        "weights": "",
+        "wilsonParamLambda": 1.0
+      },
+      "tables": {
+        "basreg/collection/basreg_modelComparisonTable": {
+          "title": "Model Comparison - contNormal",
+          "columns": [
+            {
+              "name": "Models",
+              "title": "Models",
+              "type": "string"
+            },
+            {
+              "name": "priorProbModel",
+              "title": "P(M)",
+              "type": "number"
+            },
+            {
+              "name": "postProbModel",
+              "title": "P(M|data)",
+              "type": "number"
+            },
+            {
+              "name": "BFM",
+              "title": "BF<sub>M</sub>",
+              "type": "number"
+            },
+            {
+              "name": "BF",
+              "title": "BF<sub>10</sub>",
+              "type": "number"
+            },
+            {
+              "name": "R2",
+              "title": "R²",
+              "type": "number"
+            }
+          ],
+          "rows": [
+            {
+              "BF": 1.0,
+              "BFM": 2.6926066444713728,
+              "Models": "Null model",
+              "R2": 0.0,
+              "postProbModel": 0.5737976456312796,
+              "priorProbModel": 0.3333333333333333
+            },
+            {
+              "BF": 0.667063040584368,
+              "BFM": 1.1833710931906627,
+              "Models": "contcor1",
+              "R2": 0.02593128180651416,
+              "postProbModel": 0.19137960108747656,
+              "priorProbModel": 0.16666666666666669
+            },
+            {
+              "BF": 0.29915876983446865,
+              "BFM": 0.41445757241565573,
+              "Models": "contcor1 + contcor2",
+              "R2": 0.03552991651698456,
+              "postProbModel": 0.17165659780096795,
+              "priorProbModel": 0.3333333333333333
+            },
+            {
+              "BF": 0.22016875099158673,
+              "BFM": 0.337125712578513,
+              "Models": "contcor2",
+              "R2": 0.001020152095011717,
+              "postProbModel": 0.06316615548027597,
+              "priorProbModel": 0.16666666666666669
+            }
+          ]
+        },
+        "basreg/collection/basreg_postSumContainer/collection/basreg_postSumContainer_postSumTable": {
+          "title": "Posterior Summaries of Coefficients",
+          "columns": [
+            {
+              "name": "coefficient",
+              "title": "Coefficient",
+              "type": "string"
+            },
+            {
+              "name": "pInclprior",
+              "title": "P(incl)",
+              "type": "number"
+            },
+            {
+              "name": "pExclprior",
+              "title": "P(excl)",
+              "type": "number"
+            },
+            {
+              "name": "pIncl",
+              "title": "P(incl|data)",
+              "type": "number"
+            },
+            {
+              "name": "pExcl",
+              "title": "P(excl|data)",
+              "type": "number"
+            },
+            {
+              "name": "BFincl",
+              "title": "BF<sub>inclusion</sub>",
+              "type": "number"
+            },
+            {
+              "name": "mean",
+              "title": "Mean",
+              "type": "number"
+            },
+            {
+              "name": "sd",
+              "title": "SD",
+              "type": "number"
+            },
+            {
+              "name": "lowerCri",
+              "title": "Lower",
+              "type": "number",
+              "overTitle": "95% Credible Interval"
+            },
+            {
+              "name": "upperCri",
+              "title": "Upper",
+              "type": "number",
+              "overTitle": "95% Credible Interval"
+            }
+          ],
+          "rows": [
+            {
+              "BFincl": 1.0,
+              "coefficient": "Intercept",
+              "lowerCri": -0.42614282821154215,
+              "mean": -0.18874858753999998,
+              "pExcl": 0.0,
+              "pExclprior": 0.0,
+              "pIncl": 1.0,
+              "pInclprior": 1.0,
+              "sd": 0.10556759565952703,
+              "upperCri": -0.009921220498480793
+            },
+            {
+              "BFincl": 0.5699479283672255,
+              "coefficient": "contcor1",
+              "lowerCri": 0.0,
+              "mean": 0.06672762880153704,
+              "pExcl": 0.6369638011115555,
+              "pExclprior": 0.5,
+              "pIncl": 0.3630361988884445,
+              "pInclprior": 0.5,
+              "sd": 0.1137438274155714,
+              "upperCri": 0.3613794487802392
+            },
+            {
+              "BFincl": 0.3068867432849241,
+              "coefficient": "contcor2",
+              "lowerCri": -0.19460667064571735,
+              "mean": -0.018279158069038466,
+              "pExcl": 0.7651772467187561,
+              "pExclprior": 0.5,
+              "pIncl": 0.2348227532812439,
+              "pInclprior": 0.5,
+              "sd": 0.0746958706547463,
+              "upperCri": 0.13141293547238736
+            }
+          ]
+        },
+        "descriptivesTable": {
+          "title": "Descriptives",
+          "columns": [
+            {
+              "name": "v",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "N",
+              "title": "N",
+              "type": "integer"
+            },
+            {
+              "name": "mean",
+              "title": "Mean",
+              "type": "number"
+            },
+            {
+              "name": "sd",
+              "title": "SD",
+              "type": "number"
+            }
+          ],
+          "rows": [
+            {
+              "N": 100,
+              "mean": -0.18874858754,
+              "sd": 1.0584136091931624,
+              "v": "contNormal"
+            },
+            {
+              "N": 100,
+              "mean": 0.05254867287000001,
+              "sd": 1.0118386438768359,
+              "v": "contcor1"
+            },
+            {
+              "N": 100,
+              "mean": 0.06968807083999999,
+              "sd": 1.004149338013102,
+              "v": "contcor2"
+            }
+          ]
+        }
+      }
+    },
+    "reg_logistic_bayes": {
+      "analysis": "RegressionLogisticBayesian",
+      "dataset": "debug.csv",
+      "status": "complete",
+      "options": {
+        "bayesFactorOrder": "bestModelTop",
+        "bayesFactorType": "BF10",
+        "bernoulliParam": 0.5,
+        "betaBinomialParamA": 1.0,
+        "betaBinomialParamB": 1.0,
+        "castilloParamU": 1.0,
+        "cchPriorAlpha": 0.5,
+        "cchPriorBeta": 2.0,
+        "cchPriorS": 0.0,
+        "covariates": [
+          "contNormal",
+          "contcor1"
+        ],
+        "dependent": "contBinom",
+        "descriptives": true,
+        "effectsType": "allModels",
+        "factors": [],
+        "gPriorAlpha": 3.0,
+        "inclusionProbabilitiesPlot": false,
+        "logPosteriorOddsPlot": false,
+        "marginalPosteriorPlot": false,
+        "modelComplexityPlot": false,
+        "modelPrior": "betaBinomial",
+        "modelProbabilitiesPlot": false,
+        "modelTerms": [
+          {
+            "components": [
+              "contNormal"
+            ],
+            "isNuisance": false
+          },
+          {
+            "components": [
+              "contcor1"
+            ],
+            "isNuisance": false
+          }
+        ],
+        "modelsShown": "limited",
+        "numModelsShown": 10,
+        "numberOfModels": 0,
+        "numericalAccuracy": 1000,
+        "plotHeight": 320,
+        "plotWidth": 480,
+        "posteriorSummaryPlot": false,
+        "posteriorSummaryPlotCiLevel": 0.95,
+        "posteriorSummaryPlotWithoutIntercept": false,
+        "posteriorSummaryTable": true,
+        "priorRegressionCoefficients": "cch",
+        "qqPlot": false,
+        "residualSdsSavedToData": false,
+        "residualSdsSavedToDataColumn": "",
+        "residualsSavedToData": false,
+        "residualsSavedToDataColumn": "",
+        "residualsVsFittedPlot": false,
+        "samples": 0,
+        "samplingMethod": "bas",
+        "seed": 1,
+        "setSeed": true,
+        "summaryType": "averaged",
+        "weights": "",
+        "wilsonParamLambda": 1.0
+      },
+      "tables": {
+        "bayesianLogisticReg/collection/bayesianLogisticReg_modelComparisonTable": {
+          "title": "Model Comparison - contBinom",
+          "columns": [
+            {
+              "name": "Models",
+              "title": "Models",
+              "type": "string"
+            },
+            {
+              "name": "priorProbModel",
+              "title": "P(M)",
+              "type": "number"
+            },
+            {
+              "name": "postProbModel",
+              "title": "P(M|data)",
+              "type": "number"
+            },
+            {
+              "name": "BFM",
+              "title": "BF<sub>M</sub>",
+              "type": "number"
+            },
+            {
+              "name": "BF",
+              "title": "BF<sub>10</sub>",
+              "type": "number"
+            },
+            {
+              "name": "R2",
+              "title": "R²",
+              "type": "number"
+            }
+          ],
+          "rows": [
+            {
+              "BF": 1.0,
+              "BFM": 1.7809244415121372,
+              "Models": "Null model",
+              "R2": -4.440892098500626e-16,
+              "postProbModel": 0.4710288367465701,
+              "priorProbModel": 0.3333333333333333
+            },
+            {
+              "BF": 0.4797356676831034,
+              "BFM": 0.5838769528727406,
+              "Models": "contNormal + contcor1",
+              "R2": 0.023925768965742167,
+              "postProbModel": 0.22596933349461135,
+              "priorProbModel": 0.3333333333333333
+            },
+            {
+              "BF": 0.8882426905121814,
+              "BFM": 1.3226628921361847,
+              "Models": "contcor1",
+              "R2": 0.021956116449072804,
+              "postProbModel": 0.2091939606302983,
+              "priorProbModel": 0.16666666666666669
+            },
+            {
+              "BF": 0.39831051438998055,
+              "BFM": 0.517593708512486,
+              "Models": "contNormal",
+              "R2": 0.004350506621944916,
+              "postProbModel": 0.09380786912852027,
+              "priorProbModel": 0.16666666666666669
+            }
+          ]
+        },
+        "bayesianLogisticReg/collection/bayesianLogisticReg_postSumContainer/collection/bayesianLogisticReg_postSumContainer_postSumTable": {
+          "title": "Posterior Summaries of Coefficients",
+          "columns": [
+            {
+              "name": "coefficient",
+              "title": "Coefficient",
+              "type": "string"
+            },
+            {
+              "name": "pInclprior",
+              "title": "P(incl)",
+              "type": "number"
+            },
+            {
+              "name": "pExclprior",
+              "title": "P(excl)",
+              "type": "number"
+            },
+            {
+              "name": "pIncl",
+              "title": "P(incl|data)",
+              "type": "number"
+            },
+            {
+              "name": "pExcl",
+              "title": "P(excl|data)",
+              "type": "number"
+            },
+            {
+              "name": "BFincl",
+              "title": "BF<sub>inclusion</sub>",
+              "type": "number"
+            },
+            {
+              "name": "mean",
+              "title": "Mean",
+              "type": "number"
+            },
+            {
+              "name": "sd",
+              "title": "SD",
+              "type": "number"
+            },
+            {
+              "name": "lowerCri",
+              "title": "Lower",
+              "type": "number",
+              "overTitle": "95% Credible Interval"
+            },
+            {
+              "name": "upperCri",
+              "title": "Upper",
+              "type": "number",
+              "overTitle": "95% Credible Interval"
+            }
+          ],
+          "rows": [
+            {
+              "BFincl": 1.0,
+              "coefficient": "Intercept",
+              "lowerCri": -0.7121311492805475,
+              "mean": -0.3271205024823985,
+              "pExcl": 0.0,
+              "pExclprior": 0.0,
+              "pIncl": 0.9999999999999999,
+              "pInclprior": 1.0,
+              "sd": 0.20591639977275905,
+              "upperCri": 0.09414139313475961
+            },
+            {
+              "BFincl": 0.4701065648729842,
+              "coefficient": "contNormal",
+              "lowerCri": -0.274152941170996,
+              "mean": -0.02165600017249727,
+              "pExcl": 0.6802227973768684,
+              "pExclprior": 0.5,
+              "pIncl": 0.3197772026231316,
+              "pInclprior": 0.5,
+              "sd": 0.0918797539474851,
+              "upperCri": 0.15791214551174196
+            },
+            {
+              "BFincl": 0.7704231853181703,
+              "coefficient": "contcor1",
+              "lowerCri": -0.43596129048749466,
+              "mean": -0.09443128512370992,
+              "pExcl": 0.5648367058750904,
+              "pExclprior": 0.5,
+              "pIncl": 0.4351632941249096,
+              "pInclprior": 0.5,
+              "sd": 0.15468116701780366,
+              "upperCri": 0.06937561544286228
+            }
+          ]
+        },
+        "descriptivesContainer/collection/descriptivesContainer_covariateDescriptivesTable": {
+          "title": "Covariate Descriptives",
+          "columns": [
+            {
+              "name": "v",
+              "title": "",
+              "type": "string"
+            },
+            {
+              "name": "N",
+              "title": "N",
+              "type": "integer"
+            },
+            {
+              "name": "mean",
+              "title": "Mean",
+              "type": "number"
+            },
+            {
+              "name": "sd",
+              "title": "SD",
+              "type": "number"
+            }
+          ],
+          "rows": [
+            {
+              "N": 100,
+              "mean": -0.18874858754,
+              "sd": 1.0584136091931624,
+              "v": "contNormal"
+            },
+            {
+              "N": 100,
+              "mean": 0.05254867287000001,
+              "sd": 1.0118386438768359,
+              "v": "contcor1"
+            }
+          ]
+        },
+        "descriptivesContainer/collection/descriptivesContainer_factorDescriptivesTable": {
+          "title": "DV/Factor Descriptives",
+          "columns": [
+            {
+              "name": "Factor",
+              "title": "DV/Factor",
+              "type": "string"
+            },
+            {
+              "name": "Level",
+              "title": "Level",
+              "type": "string"
+            },
+            {
+              "name": "N",
+              "title": "N",
+              "type": "integer"
+            }
+          ],
+          "rows": [
+            {
+              "Factor": "contBinom",
+              "Level": "0",
+              "N": 58
+            },
+            {
+              "Factor": "",
+              "Level": "1",
+              "N": 42
+            }
+          ]
+        }
+      }
+    }
+  }
+}
