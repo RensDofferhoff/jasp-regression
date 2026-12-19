@@ -1273,6 +1273,59 @@ def format_equation(dep_disp: str, coef_names: Sequence[str], coef_vals: Sequenc
 # ── Shared Theme-Free Altair / Vega-Lite v6 Plot Builders ─────────────────────
 
 
+def plot_factor_residuals(
+    fac_vals: Sequence[Any],
+    y: Sequence[float] | np.ndarray,
+    *,
+    row_ids: Sequence[int] | np.ndarray | None = None,
+    group_order: Sequence[str] | None = None,
+    x_label: str = "Factor",
+    y_label: str = "Residuals",
+    width: int = 460,
+    height: int = 320,
+) -> alt.LayerChart | None:
+    """Residual or partial-residual boxplot for a categorical/factor predictor."""
+    y_arr = np.asarray(y, dtype=np.float64)
+    n = len(y_arr)
+    if n == 0 or len(fac_vals) != n:
+        return None
+    rids = np.asarray(row_ids, dtype=np.int64) if row_ids is not None else np.arange(n, dtype=np.int64)
+    f_list: list[str] = []
+    y_list: list[float] = []
+    r_list: list[int] = []
+    for k in range(n):
+        fv = fac_vals[k]
+        yv = float(y_arr[k])
+        if fv is None or not math.isfinite(yv):
+            continue
+        f_list.append(format_level_value(fv))
+        y_list.append(yv)
+        r_list.append(int(rids[k]))
+    if not y_list:
+        return None
+    if group_order is not None:
+        observed = set(f_list)
+        ord_use = [str(lv) for lv in group_order if str(lv) in observed]
+    else:
+        ord_use = list(dict.fromkeys(f_list))
+    if not ord_use:
+        return None
+    return jg.box_plot(
+        f_list,
+        y_list,
+        row_ids=r_list,
+        group_order=ord_use,
+        group_label=x_label,
+        value_label=y_label,
+        show_box=True,
+        show_violin=False,
+        show_jitter=True,
+        selectable=True,
+        width=width,
+        height=height,
+    )
+
+
 def scatter_with_fit(
     x: np.ndarray,
     y: np.ndarray,
@@ -1288,10 +1341,10 @@ def scatter_with_fit(
     show_density: bool = False,
     stat_text: str | None = None,
     selectable: bool = True,
-    width: int = 440,
-    height: int = 320,
+    width: int = 460,
+    height: int = 340,
 ) -> alt.Chart | alt.LayerChart | alt.VConcatChart | alt.HConcatChart:
-    """Interactive `_row_id` scatter plot with optional OLS/smooth line, CI/PI bands, and density."""
+    """Interactive `_row_id` scatter plot delegating to canonical `jg.scatter` with optional PI bands."""
     x_label = jg.decode_label(x_label)
     y_label = jg.decode_label(y_label)
     xa = np.asarray(x, dtype=np.float64)
@@ -1305,34 +1358,45 @@ def scatter_with_fit(
     if len(xc) == 0:
         raise ValueError("scatter_with_fit requires at least one finite observation")
 
-    pt_df = pl.DataFrame({"_row_id": rc.tolist(), "x": xc.tolist(), "y": yc.tolist()})
-    x_enc = alt.X("x:Q", title=x_label, scale=alt.Scale(zero=False))
-    y_enc = alt.Y("y:Q", title=y_label, scale=alt.Scale(zero=False))
-    tt = [
-        alt.Tooltip("_row_id:Q", title="Row"),
-        alt.Tooltip("x:Q", format=".3f", title=x_label),
-        alt.Tooltip("y:Q", format=".3f", title=y_label),
-    ]
+    use_reg = regression_type != "none"
+    reg_kind = "smooth" if regression_type == "smooth" else "linear"
 
-    if selectable:
-        sel = alt.selection_point(name="jasp_select", fields=["_row_id"], toggle=True)
-        pts = (
-            alt.Chart(pt_df)
-            .mark_circle(stroke="#0f172a", strokeWidth=0.6)
-            .encode(
-                x=x_enc,
-                y=y_enc,
-                opacity=alt.when(sel).then(alt.value(0.9)).otherwise(alt.value(0.25)),
-                size=alt.when(sel).then(alt.value(65)).otherwise(alt.value(36)),
-                tooltip=tt,
-            )
-            .add_params(sel)
+    # Delegate directly to canonical jg.scatter when no PI or stat header is requested
+    if not show_pi and not stat_text:
+        return jg.scatter(
+            xc,
+            yc,
+            row_ids=rc.tolist(),
+            x_label=x_label,
+            y_label=y_label,
+            add_regression=use_reg,
+            regression_type=reg_kind,
+            show_ci=show_ci,
+            ci_level=ci_level,
+            marginal=show_density,
+            selectable=selectable,
+            width=width,
+            height=height,
         )
-    else:
-        pts = alt.Chart(pt_df).mark_circle(size=40, opacity=0.72).encode(x=x_enc, y=y_enc, tooltip=tt)
 
-    layers: list[alt.Chart] = []
-    if regression_type == "linear" and len(xc) >= 3 and float(np.ptp(xc)) > 0.0:
+    base = jg.scatter(
+        xc,
+        yc,
+        row_ids=rc.tolist(),
+        x_label=x_label,
+        y_label=y_label,
+        add_regression=use_reg,
+        regression_type=reg_kind,
+        show_ci=show_ci,
+        ci_level=ci_level,
+        marginal=False,
+        selectable=selectable,
+        width=width,
+        height=height,
+    )
+
+    main_chart: alt.Chart | alt.LayerChart | alt.VConcatChart | alt.HConcatChart = base
+    if show_pi and regression_type == "linear" and len(xc) >= 3 and float(np.ptp(xc)) > 0.0:
         X_m = np.column_stack([np.ones(len(xc)), xc])
         beta, *_ = np.linalg.lstsq(X_m, yc, rcond=None)
         resid = yc - X_m @ beta
@@ -1343,50 +1407,20 @@ def scatter_with_fit(
         Xg = np.column_stack([np.ones(len(gx)), gx])
         gy = Xg @ beta
         se_fit = np.sqrt(np.maximum(s2 * np.sum((Xg @ xtx_inv) * Xg, axis=1), 0.0))
+        t_pi = float(stats.t.ppf(0.5 + 0.5 * pi_level, df=max(len(xc) - 2, 1)))
+        se_pred = np.sqrt(np.maximum(s2 + se_fit ** 2, 0.0))
 
-        if show_ci:
-            t_ci = float(stats.t.ppf(0.5 + 0.5 * ci_level, df=max(len(xc) - 2, 1)))
-            ci_df = pl.DataFrame(
-                {
-                    "x": gx.tolist(),
-                    "lo": (gy - t_ci * se_fit).tolist(),
-                    "hi": (gy + t_ci * se_fit).tolist(),
-                }
-            )
-            layers.append(
-                alt.Chart(ci_df)
-                .mark_area(opacity=0.22)
-                .encode(
-                    x=x_enc,
-                    y=alt.Y("lo:Q", title=y_label, scale=alt.Scale(zero=False)),
-                    y2="hi:Q",
-                )
-            )
-        if show_pi:
-            t_pi = float(stats.t.ppf(0.5 + 0.5 * pi_level, df=max(len(xc) - 2, 1)))
-            se_pred = np.sqrt(np.maximum(s2 + se_fit ** 2, 0.0))
-            pi_lo_df = pl.DataFrame({"x": gx.tolist(), "y": (gy - t_pi * se_pred).tolist()})
-            pi_hi_df = pl.DataFrame({"x": gx.tolist(), "y": (gy + t_pi * se_pred).tolist()})
-            for p_df in (pi_lo_df, pi_hi_df):
-                layers.append(
-                    alt.Chart(p_df)
-                    .mark_line(strokeDash=[4, 4], strokeWidth=1.4, opacity=0.7)
-                    .encode(x=x_enc, y=y_enc)
-                )
-
-        line_df = pl.DataFrame({"x": gx.tolist(), "y": gy.tolist()})
-        layers.append(alt.Chart(line_df).mark_line(strokeWidth=2.0).encode(x=x_enc, y=y_enc))
-    elif regression_type == "smooth" and len(xc) >= 4 and float(np.ptp(xc)) > 0.0:
-        span = float(xc.max() - xc.min())
-        bw = max(span * 0.25, 1e-9)
-        gx = np.linspace(float(xc.min()), float(xc.max()), 60)
-        w = np.exp(-0.5 * ((gx[:, None] - xc[None, :]) / bw) ** 2)
-        gy = (w @ yc) / np.maximum(w.sum(axis=1), 1e-12)
-        sm_df = pl.DataFrame({"x": gx.tolist(), "y": gy.tolist()})
-        layers.append(alt.Chart(sm_df).mark_line(strokeWidth=2.0).encode(x=x_enc, y=y_enc))
-
-    layers.append(pts)
-    main_chart = alt.layer(*layers).properties(width=width, height=height)
+        x_enc = alt.X("x:Q", title=x_label, scale=alt.Scale(zero=False))
+        y_enc = alt.Y("y:Q", title=y_label, scale=alt.Scale(zero=False))
+        pi_layers = [
+            alt.Chart(pl.DataFrame({"x": gx.tolist(), "y": (gy - t_pi * se_pred).tolist()}))
+            .mark_line(strokeDash=[4, 4], strokeWidth=1.4, opacity=0.7, clip=True)
+            .encode(x=x_enc, y=y_enc),
+            alt.Chart(pl.DataFrame({"x": gx.tolist(), "y": (gy + t_pi * se_pred).tolist()}))
+            .mark_line(strokeDash=[4, 4], strokeWidth=1.4, opacity=0.7, clip=True)
+            .encode(x=x_enc, y=y_enc),
+        ]
+        main_chart = alt.layer(base, *pi_layers).properties(width=width, height=height)
 
     if stat_text:
         hdr = (
@@ -1399,8 +1433,6 @@ def scatter_with_fit(
 
     if show_density and len(xc) >= 3:
         hx = jg.histogram(xc, show_density_curve=True, x_label=x_label, y_label="Density", width=width, height=85)
-        if isinstance(main_chart, alt.VConcatChart):
-            return alt.vconcat(hx, main_chart, spacing=6)
         return alt.vconcat(hx, main_chart, spacing=6)
 
     return main_chart
@@ -1426,7 +1458,7 @@ def correlation_matrix_grid(
     base_labels = [jg.decode_label(lbl) for lbl in var_labels[:max_p]]
     labels = [f"Ranks of {lbl}" for lbl in base_labels] if use_ranks else base_labels
 
-    def _scatter_cell(xc: np.ndarray, yc: np.ndarray, ax_x_title: str, ax_y_title: str) -> alt.Chart | alt.LayerChart:
+    def _scatter_cell(xc: np.ndarray, yc: np.ndarray, ax_x_title: str | None, ax_y_title: str | None) -> alt.Chart | alt.LayerChart:
         if len(xc) < 3:
             return (
                 alt.Chart(pl.DataFrame([{"lbl": "n < 3"}]))
@@ -1438,10 +1470,10 @@ def correlation_matrix_grid(
             xc = stats.rankdata(xc, method="average")
             yc = stats.rankdata(yc, method="average")
         pt_df = pl.DataFrame({"x": xc.tolist(), "y": yc.tolist()})
-        x_e = alt.X("x:Q", title=ax_x_title, scale=alt.Scale(zero=False))
-        y_e = alt.Y("y:Q", title=ax_y_title, scale=alt.Scale(zero=False))
+        x_e = alt.X("x:Q", title=ax_x_title or None, scale=alt.Scale(zero=False))
+        y_e = alt.Y("y:Q", title=ax_y_title or None, scale=alt.Scale(zero=False))
         sub_layers: list[alt.Chart] = [
-            alt.Chart(pt_df).mark_circle(size=22, opacity=0.6).encode(x=x_e, y=y_e)
+            alt.Chart(pt_df).mark_circle(size=22, opacity=0.6, clip=True).encode(x=x_e, y=y_e)
         ]
         if float(np.ptp(xc)) > 0.0:
             slope, inter = np.polyfit(xc, yc, 1)
@@ -1449,7 +1481,7 @@ def correlation_matrix_grid(
             gy = [float(inter + slope * gx[0]), float(inter + slope * gx[1])]
             sub_layers.append(
                 alt.Chart(pl.DataFrame({"x": gx, "y": gy}))
-                .mark_line(strokeWidth=1.5)
+                .mark_line(strokeWidth=1.5, clip=True)
                 .encode(x=x_e, y=y_e)
             )
         return alt.layer(*sub_layers).properties(width=cell_size, height=cell_size)
@@ -1489,8 +1521,8 @@ def correlation_matrix_grid(
                     _scatter_cell(
                         xv[ok],
                         yv[ok],
-                        labels[j] if i == max_p - 1 else "",
-                        labels[i] if j == 0 else "",
+                        labels[j] if i == max_p - 1 else None,
+                        labels[i] if j == 0 else None,
                     )
                 )
             elif i > j and scatter_upper:
@@ -1538,7 +1570,9 @@ def plot_logistic_prob(
     width: int = 460,
     height: int = 320,
 ) -> alt.LayerChart:
-    """Conditional logistic probability curve with optional CI band and `_row_id` data points."""
+    """Conditional logistic probability curve with optional CI band and `_row_id` data points.
+    Z-order: [area (CI), circle (points), line (fit)].
+    """
     x_label = jg.decode_label(x_label)
     y_label = jg.decode_label(y_label)
     x_enc = alt.X("x:Q", title=x_label, scale=alt.Scale(zero=False))
@@ -1551,16 +1585,13 @@ def plot_logistic_prob(
         )
         layers.append(
             alt.Chart(ci_df)
-            .mark_area(opacity=0.22)
+            .mark_area(opacity=0.22, clip=True)
             .encode(
                 x=x_enc,
                 y=alt.Y("lo:Q", title=y_label, scale=alt.Scale(domain=[0.0, 1.0])),
                 y2="hi:Q",
             )
         )
-
-    line_df = pl.DataFrame({"x": grid_x.tolist(), "fit": grid_fit.tolist()})
-    layers.append(alt.Chart(line_df).mark_line(strokeWidth=2.2).encode(x=x_enc, y=y_enc))
 
     if show_points and y01 is not None:
         ok = np.isfinite(x) & np.isfinite(y01)
@@ -1576,7 +1607,7 @@ def plot_logistic_prob(
             sel = alt.selection_point(name="jasp_select", fields=["_row_id"], toggle=True)
             layers.append(
                 alt.Chart(pt_df)
-                .mark_circle(stroke="#0f172a", strokeWidth=0.6)
+                .mark_circle(stroke="#0f172a", strokeWidth=0.6, clip=True)
                 .encode(
                     x=x_enc,
                     y=y_enc,
@@ -1591,6 +1622,9 @@ def plot_logistic_prob(
                 .add_params(sel)
             )
 
+    line_df = pl.DataFrame({"x": grid_x.tolist(), "fit": grid_fit.tolist()})
+    layers.append(alt.Chart(line_df).mark_line(strokeWidth=2.2, clip=True).encode(x=x_enc, y=y_enc))
+
     return alt.layer(*layers).properties(width=width, height=height)
 
 
@@ -1604,7 +1638,7 @@ def plot_roc_or_pr_with_cutoffs(
     diagonal: bool = True,
     show_labels: bool = False,
     cutoff_step: float = 0.2,
-    width: int = 440,
+    width: int = 420,
     height: int = 340,
 ) -> alt.LayerChart:
     """ROC or Precision-Recall curve with optional cutoff label annotations."""
@@ -1639,10 +1673,10 @@ def plot_roc_or_pr_with_cutoffs(
     )
     x_enc = alt.X("x:Q", title=jg.decode_label(x_label), scale=alt.Scale(domain=[0.0, 1.0]))
     y_enc = alt.Y("y:Q", title=jg.decode_label(y_label), scale=alt.Scale(domain=[0.0, 1.0]))
-    pt_layer = alt.Chart(pts_df).mark_circle(size=45).encode(x=x_enc, y=y_enc)
+    pt_layer = alt.Chart(pts_df).mark_circle(size=45, clip=True).encode(x=x_enc, y=y_enc)
     txt_layer = (
         alt.Chart(pts_df)
-        .mark_text(dx=10, dy=-8, fontSize=10)
+        .mark_text(dx=10, dy=-8, fontSize=10, clip=True)
         .encode(x=x_enc, y=y_enc, text="lbl:N")
     )
     base_layers = [
@@ -1667,7 +1701,7 @@ def plot_multi_interval(
     width: int = 460,
     height: int = 320,
 ) -> alt.LayerChart:
-    """Single or multi-series interval plot with shared color scale & legend."""
+    """Single or multi-series interval plot delegating to canonical jasp-graphs builders."""
     if lines is None:
         return jg.descriptives_interval(
             groups,
@@ -1682,68 +1716,24 @@ def plot_multi_interval(
             height=height,
         )
 
-    x_label = jg.decode_label(x_label)
-    y_label = jg.decode_label(y_label)
-    line_label = jg.decode_label(line_label)
-    y_title = f"{y_label} ({interval_label})" if interval_label else y_label
-
-    df = pl.DataFrame(
-        {
-            "xv": [str(g) for g in groups],
-            "est": [float(v) for v in estimates],
-            "lo": [float(v) for v in ci_lower],
-            "hi": [float(v) for v in ci_upper],
-            "grp": [str(l) for l in lines],
-        }
-    )
-    x_order = list(dict.fromkeys(df["xv"].to_list()))
-    x_enc = alt.X("xv:N", title=x_label, sort=x_order)
-    c_enc = alt.Color("grp:N", title=line_label, legend=alt.Legend(title=line_label))
-    y_scale = alt.Scale(zero=False)
-
-    err = (
-        alt.Chart(df)
-        .mark_rule(strokeWidth=1.5)
-        .encode(
-            x=x_enc,
-            y=alt.Y("lo:Q", title=y_title, scale=y_scale),
-            y2="hi:Q",
-            color=c_enc,
-        )
-    )
-    pts = (
-        alt.Chart(df)
-        .mark_point(filled=True, size=65)
-        .encode(
-            x=x_enc,
-            y=alt.Y("est:Q", title=y_title, scale=y_scale),
-            color=c_enc,
-            tooltip=[
-                alt.Tooltip("grp:N", title=line_label),
-                alt.Tooltip("xv:N", title=x_label),
-                alt.Tooltip("est:Q", format=".3f", title="Estimate"),
-                alt.Tooltip("lo:Q", format=".3f", title="Lower"),
-                alt.Tooltip("hi:Q", format=".3f", title="Upper"),
-            ],
-        )
-    )
-    layers: list[alt.Chart] = [err]
-    if connect:
-        layers.append(
-            alt.Chart(df)
-            .mark_line(strokeWidth=1.8)
-            .encode(
-                x=x_enc,
-                y=alt.Y("est:Q", title=y_title, scale=y_scale),
-                color=c_enc,
-            )
-        )
-    layers.append(pts)
-    return (
-        alt.layer(*layers)
-        .resolve_scale(color="shared")
-        .resolve_legend(color="shared")
-        .properties(width=width, height=height)
+    x_order = list(dict.fromkeys(str(g) for g in groups))
+    series_order = list(dict.fromkeys(str(l) for l in lines))
+    return jg.multi_series_interval(
+        [str(g) for g in groups],
+        [float(v) for v in estimates],
+        [str(l) for l in lines],
+        ci_lower=[float(v) for v in ci_lower],
+        ci_upper=[float(v) for v in ci_upper],
+        x_order=x_order,
+        series_order=series_order,
+        x_label=x_label,
+        value_label=y_label,
+        series_label=line_label,
+        interval_label=interval_label,
+        connect=connect,
+        ribbon=False,
+        width=width,
+        height=height,
     )
 
 

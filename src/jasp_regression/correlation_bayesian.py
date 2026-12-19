@@ -327,10 +327,16 @@ def _bcor_lines_step(
 
     rob_data: dict[str, Any] | None = None
     if need_rob:
-        kappas = np.linspace(0.1, 2.0, 15) if method == "spearman" else np.linspace(0.05, 2.0, 36)
-        bfs_r: list[float] = []
-        lbfs_r: list[float] = []
-        for kp in kappas:
+        n_k = 15 if method == "spearman" else 50
+        # Match Classic JASP bstats:::makeKappas(n_k): quadratic spacing near 0 -> 2.0,
+        # with exact point-null limit BF10 = 1.0 at the first two boundary points near kappa = 0.
+        kappas = np.sin(np.linspace(1.5 * math.pi, 2.0 * math.pi, n_k)) + 1.0
+        kappas[0] = kappas[1] / 10.0
+        kappas[-1] = 1.0
+        kappas = 2.0 * kappas
+        bfs_r: list[float] = [1.0, 1.0]
+        lbfs_r: list[float] = [0.0, 0.0]
+        for kp in kappas[2:]:
             jasp.check_cancelled()
             if method == "pearson":
                 res = jb.pearson_bf_from_stat(stat_v, n, kappa=float(kp), alternative=alt_rs, ci_level=0.95)
@@ -347,20 +353,35 @@ def _bcor_lines_step(
                     ci_level=0.95,
                     seed=seed_val,
                 )
-            bfs_r.append(float(res["bf10"]))
-            lbfs_r.append(float(res["log_bf10"]))
+            bf_v = float(res["bf10"])
+            lbf_v = float(res["log_bf10"])
+            bfs_r.append(bf_v if math.isfinite(bf_v) else 1.0)
+            lbfs_r.append(lbf_v if math.isfinite(lbf_v) else 0.0)
         rob_data = {"rscale": kappas.tolist(), "bf10": bfs_r, "log_bf10": lbfs_r}
 
     seq_data: dict[str, Any] | None = None
-    if need_seq and n >= 5:
-        ns = sorted(set(int(round(v)) for v in np.linspace(4, n, min(n - 3, 35))))
-        seq_ns: list[int] = []
-        seq_bfs: list[float] = []
+    if need_seq and n >= 3:
+        # Match Classic JASP bstats::computeCorSequentialLine: n = 1, 2 have BF10 = 1.0, then n = 3..N
+        seq_ns: list[int] = [1, 2]
+        seq_bfs: list[float] = [1.0, 1.0]
+        if method == "spearman":
+            if n >= 4:
+                ns = sorted(set(int(round(v)) for v in np.linspace(4, n, min(n - 3, 35))))
+                seq_ns.append(3)
+                seq_bfs.append(1.0)
+            else:
+                ns = []
+        elif n <= 250:
+            ns = list(range(3, n + 1))
+        else:
+            ns = sorted(set(list(range(3, 31)) + [int(round(v)) for v in np.linspace(31, n, 120)]))
         for m_n in ns:
             jasp.check_cancelled()
             xs = x[:m_n]
             ys = y[:m_n]
             if float(np.std(xs, ddof=1)) <= 0.0 or float(np.std(ys, ddof=1)) <= 0.0:
+                seq_ns.append(m_n)
+                seq_bfs.append(1.0)
                 continue
             try:
                 if method == "pearson":
@@ -369,11 +390,13 @@ def _bcor_lines_step(
                     res = jb.kendall_bf(xs.tolist(), ys.tolist(), kappa=prior_width, alternative=alt_rs, ci_level=0.95)
                 else:
                     res = jb.spearman_bf(xs.tolist(), ys.tolist(), kappa=prior_width, alternative=alt_rs, n_samples=500, n_chains=2, ci_level=0.95, seed=seed_val)
+                bf_v = float(res["bf10"])
                 seq_ns.append(m_n)
-                seq_bfs.append(float(res["bf10"]))
+                seq_bfs.append(bf_v if math.isfinite(bf_v) and bf_v > 0.0 else 1.0)
             except Exception:
-                continue
-        if seq_ns:
+                seq_ns.append(m_n)
+                seq_bfs.append(1.0)
+        if len(seq_ns) >= 3:
             seq_data = {"n": seq_ns, "bf10": seq_bfs}
 
     return {"post": post_data, "rob": rob_data, "seq": seq_data}
@@ -668,7 +691,7 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
             scatter_upper=True,
         )
         if grid_mp is not None:
-            report.plot("matrixPlot", "Correlation Matrix Plot", grid_mp, width=max(pw_w, 480), height=440)
+            report.plot("matrixPlot", "Correlation Matrix Plot", grid_mp, width=480, height=440)
 
     # Pair-level Plots
     if opts.scatterPlot or opts.priorPosteriorPlot or opts.bfRobustnessPlot or opts.bfSequentialPlot:
@@ -734,10 +757,10 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
                     regression_type="linear",
                     show_ci=not use_ranks_pair,
                     stat_text=st_txt,
-                    width=pw_w,
-                    height=pw_h,
+                    width=460,
+                    height=340,
                 )
-                report.plot(f"scatterPair_{pk}", f"Scatterplot: {pair_lbl}", sp, width=pw_w, height=pw_h)
+                report.plot(f"scatterPair_{pk}", f"Scatterplot: {pair_lbl}", sp, width=460, height=340)
 
             if bf_obj is not None and (opts.priorPosteriorPlot or opts.bfRobustnessPlot or opts.bfSequentialPlot):
                 lines = _bcor_lines_step(
@@ -773,10 +796,10 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
                         show_pizza=opts.priorPosteriorPlotAdditionalTestingInfo,
                         show_savage_dickey=opts.priorPosteriorPlotAdditionalTestingInfo,
                         show_cri=opts.priorPosteriorPlotAdditionalEstimationInfo,
-                        width=pw_w,
-                        height=pw_h,
+                        width=480,
+                        height=300,
                     )
-                    report.plot(f"priorPost_{pk}", f"Prior and Posterior: {pair_lbl}", pp_plt, width=pw_w, height=pw_h)
+                    report.plot(f"priorPost_{pk}", f"Prior and Posterior: {pair_lbl}", pp_plt, width=480, height=300)
 
                 if opts.bfRobustnessPlot and lines["rob"] is not None:
                     rld = lines["rob"]
@@ -790,10 +813,10 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
                         bf_type=opts.bayesFactorType,
                         show_max_bf=opts.bfRobustnessPlotAdditionalInfo,
                         show_pizza=opts.bfRobustnessPlotAdditionalInfo,
-                        width=pw_w,
-                        height=pw_h,
+                        width=480,
+                        height=320,
                     )
-                    report.plot(f"bfRob_{pk}", f"BF Robustness: {pair_lbl}", rob_plt, width=pw_w, height=pw_h)
+                    report.plot(f"bfRob_{pk}", f"BF Robustness: {pair_lbl}", rob_plt, width=480, height=320)
 
                 if opts.bfSequentialPlot and lines["seq"] is not None:
                     sld = lines["seq"]
@@ -803,9 +826,9 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
                         hypothesis=alt_hyp,
                         bf_type=opts.bayesFactorType,
                         show_pizza=opts.bfSequentialPlotAdditionalInfo,
-                        width=pw_w,
-                        height=pw_h,
+                        width=480,
+                        height=320,
                     )
-                    report.plot(f"bfSeq_{pk}", f"BF Sequential: {pair_lbl}", seq_plt, width=pw_w, height=pw_h)
+                    report.plot(f"bfSeq_{pk}", f"BF Sequential: {pair_lbl}", seq_plt, width=480, height=320)
 
     return report

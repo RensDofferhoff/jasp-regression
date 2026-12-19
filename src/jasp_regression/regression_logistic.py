@@ -28,6 +28,7 @@ from ._common import (
     model_subscript_label,
     normalize_ci_level,
     parse_reg_blocks,
+    plot_factor_residuals,
     plot_logistic_prob,
     plot_multi_interval,
     plot_roc_or_pr_with_cutoffs,
@@ -1120,8 +1121,8 @@ def RegressionLogistic(data: jasp.Dataset, opts: RegressionLogisticOptions) -> j
                     y_label=f"P({dep_disp} = {dep_levels[1]})",
                     interval_label=f"{opts.conditionalEstimatePlotCi * 100:g}% CI",
                     connect=True,
-                    width=pw_w,
-                    height=pw_h,
+                    width=460,
+                    height=320,
                 )
             else:
                 xv = np.asarray(df_sub.get_column(pv).cast(pl.Float64).to_numpy(), dtype=np.float64)
@@ -1156,10 +1157,10 @@ def RegressionLogistic(data: jasp.Dataset, opts: RegressionLogisticOptions) -> j
                     x_label=disp_map[pv],
                     y_label=f"P({dep_disp} = {dep_levels[1]})",
                     show_points=opts.conditionalEstimatePlotPoints,
-                    width=pw_w,
-                    height=pw_h,
+                    width=460,
+                    height=320,
                 )
-            report.plot(f"conditionalEstimatePlot_{j}", f"Conditional Estimate: {disp_map[pv]}", plt, width=pw_w, height=pw_h)
+            report.plot(f"conditionalEstimatePlot_{j}", f"Conditional Estimate: {disp_map[pv]}", plt, width=460, height=320)
 
     if opts.residualVsFittedPlot:
         plt = jg.residuals_plot(
@@ -1168,28 +1169,37 @@ def RegressionLogistic(data: jasp.Dataset, opts: RegressionLogisticOptions) -> j
             row_ids=rids,
             x_label="Predicted Probability",
             y_label=res_lbl,
-            width=pw_w,
-            height=pw_h,
+            width=460,
+            height=320,
         )
-        report.plot("residualVsFittedPlot", "Residuals vs. Predicted", plt, width=pw_w, height=pw_h)
+        report.plot("residualVsFittedPlot", "Residuals vs. Predicted", plt, width=460, height=320)
 
     if opts.residualVsPredictorPlot:
         for j, pv in enumerate(main_preds, start=1):
             if pv in facs:
-                _, codes_p = factor_levels_and_codes(df_sub.get_column(pv))
-                xv = codes_p.astype(np.float64) + 1.0
+                plt = plot_factor_residuals(
+                    df_sub.get_column(pv).to_list(),
+                    res_vec,
+                    row_ids=rids,
+                    group_order=factor_levels.get(pv),
+                    x_label=disp_map[pv],
+                    y_label=res_lbl,
+                    width=460,
+                    height=320,
+                )
             else:
                 xv = np.asarray(df_sub.get_column(pv).cast(pl.Float64).to_numpy(), dtype=np.float64)
-            plt = jg.residuals_plot(
-                xv,
-                res_vec,
-                row_ids=rids,
-                x_label=disp_map[pv],
-                y_label=res_lbl,
-                width=pw_w,
-                height=pw_h,
-            )
-            report.plot(f"residualVsPredictorPlot_{j}", f"Residuals vs. {disp_map[pv]}", plt, width=pw_w, height=pw_h)
+                plt = jg.residuals_plot(
+                    xv,
+                    res_vec,
+                    row_ids=rids,
+                    x_label=disp_map[pv],
+                    y_label=res_lbl,
+                    width=460,
+                    height=320,
+                )
+            if plt is not None:
+                report.plot(f"residualVsPredictorPlot_{j}", f"Residuals vs. {disp_map[pv]}", plt, width=460, height=320)
 
     if opts.squaredPearsonResidualVsFittedPlot:
         plt = jg.residuals_plot(
@@ -1199,14 +1209,15 @@ def RegressionLogistic(data: jasp.Dataset, opts: RegressionLogisticOptions) -> j
             x_label="Predicted Probability",
             y_label="Squared Pearson Residuals",
             zero_line=False,
-            width=pw_w,
-            height=pw_h,
+            width=460,
+            height=320,
         )
-        report.plot("squaredPearsonPlot", "Squared Pearson Residuals vs. Predicted", plt, width=pw_w, height=pw_h)
+        report.plot("squaredPearsonPlot", "Squared Pearson Residuals vs. Predicted", plt, width=460, height=320)
 
     if opts.independentVsPredictedPlot:
         y_val = final["linear_pred"] if opts.independentVsPredictedPlotUseLogit else final["fitted"]
         y_lbl = "Logit Predicted Probability" if opts.independentVsPredictedPlotUseLogit else "Predicted Probability"
+        reg_t = "linear" if opts.independentVsPredictedPlotUseLogit else "smooth"
         terms_ivp = [
             t for t in final["terms"]
             if (len(t) == 1 or (opts.independentVsPredictedPlotIncludeInteractions and len(t) == 2 and t[0] != t[1]))
@@ -1217,34 +1228,42 @@ def RegressionLogistic(data: jasp.Dataset, opts: RegressionLogisticOptions) -> j
                 pv = term[0]
                 ivp_idx += 1
                 if pv in facs:
-                    _, codes_p = factor_levels_and_codes(df_sub.get_column(pv))
-                    xv = codes_p.astype(np.float64) + 1.0
+                    plt = plot_factor_residuals(
+                        df_sub.get_column(pv).to_list(),
+                        y_val,
+                        row_ids=rids,
+                        group_order=factor_levels.get(pv),
+                        x_label=disp_map[pv],
+                        y_label=y_lbl,
+                        width=460,
+                        height=320,
+                    )
+                    if plt is not None:
+                        report.plot(f"indepVsPredPlot_{ivp_idx}", f"{disp_map[pv]} vs. Predicted", plt, width=460, height=320)
                 else:
                     xv = np.asarray(df_sub.get_column(pv).cast(pl.Float64).to_numpy(), dtype=np.float64)
-                plt = scatter_with_fit(
-                    xv,
-                    y_val,
-                    row_ids=rids,
-                    x_label=disp_map[pv],
-                    y_label=y_lbl,
-                    regression_type="linear" if opts.independentVsPredictedPlotUseLogit else "smooth",
-                    width=pw_w,
-                    height=pw_h,
-                )
-                report.plot(f"indepVsPredPlot_{ivp_idx}", f"{disp_map[pv]} vs. Predicted", plt, width=pw_w, height=pw_h)
+                    plt = jg.scatter(
+                        xv,
+                        y_val,
+                        row_ids=rids.tolist(),
+                        x_label=disp_map[pv],
+                        y_label=y_lbl,
+                        add_regression=True,
+                        regression_type=reg_t,
+                        show_ci=True,
+                        width=460,
+                        height=340,
+                    )
+                    report.plot(f"indepVsPredPlot_{ivp_idx}", f"{disp_map[pv]} vs. Predicted", plt, width=460, height=340)
             else:
                 v_a, v_b = term[0], term[1]
                 fac_in = [v for v in term if v in facs]
                 pairs_ab = [(v_b, v_a)] if len(fac_in) == 1 and fac_in[0] == v_a else ([(v_a, v_b)] if len(fac_in) == 1 else [(v_a, v_b), (v_b, v_a)])
                 for x_v, g_v in pairs_ab:
                     ivp_idx += 1
-                    if x_v in facs:
-                        _, c_x = factor_levels_and_codes(df_sub.get_column(x_v))
-                        xv = c_x.astype(np.float64) + 1.0
-                    else:
-                        xv = np.asarray(df_sub.get_column(x_v).cast(pl.Float64).to_numpy(), dtype=np.float64)
                     if g_v in facs:
                         g_ser = [format_level_value(val) for val in df_sub.get_column(g_v).to_list()]
+                        g_ord = [lv for lv in factor_levels.get(g_v, []) if lv in set(g_ser)]
                         g_title = disp_map[g_v]
                     else:
                         g_raw = np.asarray(df_sub.get_column(g_v).cast(pl.Float64).to_numpy(), dtype=np.float64)
@@ -1253,23 +1272,69 @@ def RegressionLogistic(data: jasp.Dataset, opts: RegressionLogisticOptions) -> j
                             if len(qs) >= 2:
                                 bi_idx = np.clip(np.searchsorted(qs[1:-1], g_raw, side="right"), 0, len(qs) - 2)
                                 g_ser = [f"[{qs[k]:.2f}, {qs[k + 1]:.2f}]" for k in bi_idx]
+                                g_ord = [f"[{qs[k]:.2f}, {qs[k + 1]:.2f}]" for k in range(len(qs) - 1)]
                             else:
                                 g_ser = [f"{val:.3g}" for val in g_raw]
+                                g_ord = list(dict.fromkeys(g_ser))
                             g_title = f"{disp_map[g_v]}_binned"
                         else:
                             g_ser = [f"{val:.3g}" for val in g_raw]
+                            g_ord = [f"{val:.3g}" for val in sorted(set(g_raw.tolist()))]
                             g_title = disp_map[g_v]
-                    x_e = alt.X("x:Q", title=jg.decode_label(disp_map[x_v]), scale=alt.Scale(zero=False))
-                    y_e = alt.Y("y:Q", title=y_lbl, scale=alt.Scale(zero=False))
-                    c_e = alt.Color("grp:N", title=jg.decode_label(g_title), legend=alt.Legend(title=jg.decode_label(g_title)))
-                    ivp_df = pl.DataFrame({"_row_id": rids.tolist(), "x": xv.tolist(), "y": y_val.tolist(), "grp": g_ser})
-                    plt = (
-                        alt.Chart(ivp_df)
-                        .mark_circle(size=36, opacity=0.75)
-                        .encode(x=x_e, y=y_e, color=c_e)
-                        .properties(width=pw_w, height=pw_h)
-                    )
-                    report.plot(f"indepVsPredPlot_{ivp_idx}", f"{disp_map[x_v]} * {disp_map[g_v]} vs. Predicted", plt, width=pw_w, height=pw_h)
+                    if x_v in facs:
+                        x_ser = [format_level_value(val) for val in df_sub.get_column(x_v).to_list()]
+                        x_ord = [lv for lv in factor_levels.get(x_v, []) if lv in set(x_ser)]
+                        g_x_i: list[str] = []
+                        g_l_i: list[str] = []
+                        ests_i: list[float] = []
+                        los_i: list[float] = []
+                        his_i: list[float] = []
+                        for xv_l in x_ord:
+                            for gv_l in g_ord:
+                                vals_c = np.asarray([float(y_val[k]) for k in range(len(y_val)) if x_ser[k] == xv_l and g_ser[k] == gv_l], dtype=np.float64)
+                                vals_c = vals_c[np.isfinite(vals_c)]
+                                if len(vals_c) == 0:
+                                    continue
+                                mn = float(np.mean(vals_c))
+                                se = float(np.std(vals_c, ddof=1) / math.sqrt(len(vals_c))) if len(vals_c) > 1 else 0.0
+                                ci_w = float(stats.t.ppf(0.975, df=len(vals_c) - 1)) * se if len(vals_c) > 1 else 0.0
+                                g_x_i.append(xv_l)
+                                g_l_i.append(gv_l)
+                                ests_i.append(mn)
+                                los_i.append(mn - ci_w)
+                                his_i.append(mn + ci_w)
+                        if ests_i:
+                            plt = plot_multi_interval(
+                                g_x_i,
+                                ests_i,
+                                los_i,
+                                his_i,
+                                lines=g_l_i,
+                                x_label=disp_map[x_v],
+                                y_label=y_lbl,
+                                line_label=g_title,
+                                width=460,
+                                height=320,
+                            )
+                            report.plot(f"indepVsPredPlot_{ivp_idx}", f"{disp_map[x_v]} * {disp_map[g_v]} vs. Predicted", plt, width=460, height=320)
+                    else:
+                        xv = np.asarray(df_sub.get_column(x_v).cast(pl.Float64).to_numpy(), dtype=np.float64)
+                        plt = jg.scatter(
+                            xv,
+                            y_val,
+                            row_ids=rids.tolist(),
+                            groups=g_ser,
+                            group_order=g_ord,
+                            x_label=disp_map[x_v],
+                            y_label=y_lbl,
+                            group_label=g_title,
+                            add_regression=True,
+                            regression_type=reg_t,
+                            show_ci=False,
+                            width=460,
+                            height=340,
+                        )
+                        report.plot(f"indepVsPredPlot_{ivp_idx}", f"{disp_map[x_v]} * {disp_map[g_v]} vs. Predicted", plt, width=460, height=340)
 
     if opts.rocPlot or opts.precisionRecallPlot:
         p_hat = np.asarray(final["fitted"], dtype=np.float64)
@@ -1297,10 +1362,10 @@ def RegressionLogistic(data: jasp.Dataset, opts: RegressionLogisticOptions) -> j
                 diagonal=True,
                 show_labels=opts.rocPlotCutoffLabel,
                 cutoff_step=opts.rocPlotCutoffStep,
-                width=min(pw_w, 460),
-                height=max(pw_h, 320),
+                width=420,
+                height=340,
             )
-            report.plot("rocPlot", "ROC Curve", plt_roc, width=min(pw_w, 460), height=max(pw_h, 320))
+            report.plot("rocPlot", "ROC Curve", plt_roc, width=420, height=340)
         if opts.precisionRecallPlot:
             prec_emp = np.where((tp_emp + fp_emp) > 0.0, tp_emp / np.maximum(tp_emp + fp_emp, 1.0), 1.0)
             prev = (float(n_pos) / float(n_tot)) if n_tot > 0 else 1.0
@@ -1316,10 +1381,10 @@ def RegressionLogistic(data: jasp.Dataset, opts: RegressionLogisticOptions) -> j
                 diagonal=False,
                 show_labels=opts.precisionRecallPlotCutoffLabel,
                 cutoff_step=opts.precisionRecallPlotCutoffStep,
-                width=min(pw_w, 460),
-                height=max(pw_h, 320),
+                width=420,
+                height=340,
             )
-            report.plot("prPlot", "Precision-Recall Curve", plt_pr, width=min(pw_w, 460), height=max(pw_h, 320))
+            report.plot("prPlot", "Precision-Recall Curve", plt_pr, width=420, height=340)
 
     # 8. Export Residuals & Predictions (`raw` saves GLM working residuals matching R `model$residuals`)
     if opts.residualsSavedToData and opts.residualsSavedToDataColumn.strip():

@@ -496,39 +496,55 @@ def _plot_marginal_posterior(
     sd_val: float,
     p_incl: float,
     term_label: str,
-    width: int = 440,
+    *,
+    cond_means: np.ndarray | None = None,
+    cond_sds: np.ndarray | None = None,
+    model_probs: np.ndarray | None = None,
+    ci_lower: float | None = None,
+    ci_upper: float | None = None,
+    ci_level: float = 0.95,
+    width: int = 460,
     height: int = 300,
 ) -> alt.LayerChart:
-    """Spike-and-slab marginal posterior density plot matching BAS."""
+    """Model-averaged marginal posterior density plot delegating to canonical `jg.marginal_posterior`."""
     term_label = jg.decode_label(term_label)
-    cond_mean = mean_val / p_incl if p_incl > 1e-6 else mean_val
-    cond_sd = max(sd_val, abs(cond_mean) * 0.25, 1e-3)
-    lo_x = min(cond_mean - 4.0 * cond_sd, -0.5 * cond_sd)
-    hi_x = max(cond_mean + 4.0 * cond_sd, 0.5 * cond_sd)
-    gx = np.linspace(lo_x, hi_x, 180)
-    dens = float(p_incl) * stats.norm.pdf(gx, loc=cond_mean, scale=cond_sd)
-    df_curve = pl.DataFrame({"x": gx.tolist(), "y": dens.tolist(), "y0": [0.0] * len(gx)})
-    max_y = max(float(np.max(dens)), 1.0 - p_incl, 0.1)
+    if cond_means is not None and cond_sds is not None and model_probs is not None:
+        cm = np.asarray(cond_means, dtype=np.float64)
+        cs = np.asarray(cond_sds, dtype=np.float64)
+        mp = np.asarray(model_probs, dtype=np.float64)
+        nonzero = np.isfinite(cm) & np.isfinite(cs) & (cs > 1e-10) & (mp > 0.0)
+        if np.any(nonzero):
+            mu_k = cm[nonzero]
+            sd_k = cs[nonzero]
+            w_k = mp[nonzero]
+            lo_x = float(np.min(mu_k - 3.5 * sd_k))
+            hi_x = float(np.max(mu_k + 3.5 * sd_k))
+            gx = np.linspace(lo_x, hi_x, 200)
+            dens = np.sum(w_k[None, :] * stats.norm.pdf(gx[:, None], loc=mu_k[None, :], scale=sd_k[None, :]), axis=1)
+        else:
+            sd_use = max(float(sd_val), 1e-4)
+            gx = np.linspace(mean_val - 3.5 * sd_use, mean_val + 3.5 * sd_use, 200)
+            dens = np.zeros_like(gx)
+    else:
+        sd_use = max(float(sd_val), 1e-4)
+        gx = np.linspace(mean_val - 3.5 * sd_use, mean_val + 3.5 * sd_use, 200)
+        dens = float(p_incl) * stats.norm.pdf(gx, loc=mean_val, scale=sd_use)
 
-    x_enc = alt.X("x:Q", title=term_label, scale=alt.Scale(zero=False))
-    area = (
-        alt.Chart(df_curve)
-        .mark_area(opacity=0.35)
-        .encode(x=x_enc, y=alt.Y("y:Q", title="Density"), y2="y0:Q")
+    return jg.marginal_posterior(
+        gx,
+        dens,
+        point_estimate=float(mean_val),
+        point_label="Mean",
+        ci_lower=float(ci_lower) if ci_lower is not None else None,
+        ci_upper=float(ci_upper) if ci_upper is not None else None,
+        ci_level=float(ci_level),
+        zero_line=True,
+        reference_value=0.0,
+        parameter_label=term_label,
+        y_label="Posterior Density",
+        width=width,
+        height=height,
     )
-    line = (
-        alt.Chart(df_curve)
-        .mark_line(strokeWidth=2.0)
-        .encode(x=x_enc, y=alt.Y("y:Q", title="Density"))
-    )
-    spike_h = max(0.0, (1.0 - p_incl) * max_y * 0.85)
-    df_spike = pl.DataFrame({"x": [0.0], "y": [0.0], "y2": [spike_h]})
-    spike = (
-        alt.Chart(df_spike)
-        .mark_rule(strokeWidth=2.5, strokeDash=[3, 3])
-        .encode(x=x_enc, y="y:Q", y2="y2:Q")
-    )
-    return alt.layer(area, line, spike).properties(width=width, height=height)
 
 
 def emit_bas_report(
@@ -786,9 +802,6 @@ def emit_bas_report(
             )
 
     # 4. Plots
-    pw_w = max(int(opts.plotWidth), 320)
-    pw_h = max(int(opts.plotHeight), 240)
-
     if opts.posteriorSummaryPlot:
         idx = list(range(p_tot))
         if opts.posteriorSummaryPlotWithoutIntercept and len(idx) > 1:
@@ -798,13 +811,15 @@ def emit_bas_report(
             [float(sum_res["means"][k]) for k in idx],
             [float(sum_res["ci_lo"][k]) for k in idx],
             [float(sum_res["ci_hi"][k]) for k in idx],
+            zero_line=True,
+            reference_value=0.0,
             value_label="Posterior Coefficient",
-            label_title="Coefficient",
-            interval_label=f"{ci_pct}% Credible Interval",
-            width=pw_w,
-            height=max(pw_h, 40 * len(idx) + 90),
+            label_title="Predictor",
+            interval_label=f"{ci_pct}% CrI",
+            width=460,
+            height=None,
         )
-        report.plot("posteriorSummaryPlot", "Posterior Coefficients with Credible Intervals", plt, width=pw_w, height=pw_h)
+        report.plot("posteriorSummaryPlot", "Posterior Coefficients with Credible Intervals", plt)
 
     if opts.inclusionProbabilitiesPlot and p_tot > 1:
         plt = jg.bar_plot(
@@ -813,79 +828,92 @@ def emit_bas_report(
             group_label="Predictor",
             value_label="Marginal Inclusion Probability",
             fix_zero=True,
-            width=pw_w,
-            height=pw_h,
+            width=420,
+            height=300,
         )
-        report.plot("inclusionProbabilitiesPlot", "Marginal Inclusion Probabilities", plt, width=pw_w, height=pw_h)
+        report.plot("inclusionProbabilitiesPlot", "Marginal Inclusion Probabilities", plt, width=420, height=300)
 
     if opts.marginalPosteriorPlot and p_tot > 1:
+        cond_means_mat: np.ndarray = cond_data["cond_means"]
+        cond_sds_mat: np.ndarray = cond_data["cond_sds"]
         for k in range(1, p_tot):
+            active_k = which_mat[:, k] > 0
+            cm_k = np.where(active_k, cond_means_mat[:, k], 0.0)
+            cs_k = np.where(active_k, cond_sds_mat[:, k], 0.0)
             plt = _plot_marginal_posterior(
                 float(sum_res["means"][k]),
                 float(sum_res["sds"][k]),
                 float(inc_res["p_incl"][k]),
                 disp_names[k],
-                width=pw_w,
-                height=pw_h,
+                cond_means=cm_k,
+                cond_sds=cs_k,
+                model_probs=post_probs,
+                ci_lower=float(sum_res["ci_lo"][k]),
+                ci_upper=float(sum_res["ci_hi"][k]),
+                ci_level=float(opts.posteriorSummaryPlotCiLevel),
+                width=460,
+                height=300,
             )
-            report.plot(f"marginalPosterior_{k}", f"Marginal Posterior: {disp_names[k]}", plt, width=pw_w, height=pw_h)
+            report.plot(f"marginalPosterior_{k}", f"Marginal Posterior: {disp_names[k]}", plt, width=460, height=300)
 
     if opts.logPosteriorOddsPlot and p_tot > 1:
         top_idx = np.argsort(post_probs)[::-1][: min(n_models, 20)]
-        row_lbls = [f"Model {r + 1}" for r in range(len(top_idx))]
-        col_lbls = disp_names[1:]
+        row_lbls = disp_names[1:]
+        col_lbls = [f"M{r + 1}" for r in range(len(top_idx))]
         p_best = max(float(post_probs[top_idx[0]]), 1e-300)
-        vals_mat = np.zeros((len(top_idx), len(col_lbls)), dtype=np.float64)
-        for r_i, m_i in enumerate(top_idx):
-            lpo = math.log(max(float(post_probs[m_i]), 1e-300) / p_best)
-            for c_i in range(len(col_lbls)):
-                vals_mat[r_i, c_i] = lpo if which_mat[m_i, c_i + 1] > 0 else float("nan")
-        # Annotate clean inclusion matrix with 0/1 where excluded -> 0.0 for safe Vega rendering
-        vals_plot = np.where(np.isfinite(vals_mat), vals_mat, -20.0)
+        vals_mat = np.full((len(row_lbls), len(col_lbls)), float("nan"), dtype=np.float64)
+        for c_i, m_i in enumerate(top_idx):
+            lpo = max(math.log(max(float(post_probs[m_i]), 1e-300) / p_best), -20.0)
+            for r_i in range(len(row_lbls)):
+                if which_mat[m_i, r_i + 1] > 0:
+                    vals_mat[r_i, c_i] = lpo
         plt = jg.heatmap(
             row_lbls,
             col_lbls,
-            vals_plot,
+            vals_mat,
             value_label="Log(P(M)/P(best))",
-            x_label="Predictor",
-            y_label="Model",
+            x_label="Top Models (Ranked)",
+            y_label="Predictor",
             annotate=False,
             color_scheme="blues",
-            domain_mid=-10.0,
-            width=pw_w,
-            height=max(pw_h, 24 * len(top_idx) + 100),
+            domain_mid=None,
+            width=480,
+            height=340,
         )
-        report.plot("logPosteriorOddsPlot", "Log Posterior Odds", plt, width=pw_w, height=pw_h)
+        report.plot("logPosteriorOddsPlot", "Log Posterior Odds", plt, width=480, height=340)
 
     if opts.modelComplexityPlot:
-        sizes_pred = (np.sum(which_mat, axis=1) - 1).tolist()
-        lm_vals = [float(m.get("log_marg", 0.0)) for m in models]
-        mc_df = pl.DataFrame({"dim": sizes_pred, "lm": lm_vals, "label": model_labels})
-        plt = (
-            alt.Chart(mc_df)
-            .mark_circle(size=55, opacity=0.75)
-            .encode(
-                x=alt.X("dim:Q", title="Model Dimension (Predictors)", axis=alt.Axis(tickMinStep=1)),
-                y=alt.Y("lm:Q", title="Log(P(data|M))", scale=alt.Scale(zero=False)),
-                tooltip=[
-                    alt.Tooltip("label:N", title="Model"),
-                    alt.Tooltip("dim:Q", title="Predictors"),
-                    alt.Tooltip("lm:Q", format=".3f", title="Log Marginal Lik."),
-                ],
+        sizes_arr = (np.sum(which_mat, axis=1) - 1).astype(np.float64)
+        lm_arr = np.array([float(m.get("log_marg", float("nan"))) for m in models], dtype=np.float64)
+        fin = np.isfinite(lm_arr)
+        if np.any(fin):
+            sz_f = sizes_arr[fin]
+            lm_f = lm_arr[fin]
+            mc_df = pl.DataFrame({"size": sz_f.tolist(), "log_marg": lm_f.tolist()})
+            uniq_sz = sorted(set(sz_f.tolist()))
+            agg_df = pl.DataFrame(
+                {
+                    "size": uniq_sz,
+                    "log_marg": [float(np.mean(lm_f[sz_f == s])) for s in uniq_sz],
+                }
             )
-            .properties(width=pw_w, height=pw_h)
-        )
-        report.plot("modelComplexityPlot", "Model Complexity: Log(P(data|M)) vs. Size", plt, width=pw_w, height=pw_h)
+            x_e = alt.X("size:Q", title="Model Dimension (Predictors)", axis=alt.Axis(tickMinStep=1))
+            y_e = alt.Y("log_marg:Q", title="Log(P(data|M))", scale=alt.Scale(zero=False))
+            plt = alt.layer(
+                alt.Chart(mc_df).mark_circle(size=50, opacity=0.7, clip=True).encode(x=x_e, y=y_e),
+                alt.Chart(agg_df).mark_line(strokeWidth=2.0, clip=True).encode(x=x_e, y=y_e),
+            ).properties(width=460, height=300)
+            report.plot("modelComplexityPlot", "Model Complexity: Log(P(data|M)) vs. Size", plt, width=460, height=300)
 
     if opts.modelProbabilitiesPlot:
         sp = np.sort(post_probs)[::-1]
         cum = np.cumsum(sp)
         mp_df = pl.DataFrame({"rank": list(range(1, len(cum) + 1)), "cum_p": cum.tolist()})
-        x_e = alt.X("rank:Q", title="Model Rank (ordered by posterior probability)", axis=alt.Axis(tickMinStep=1))
-        y_e = alt.Y("cum_p:Q", title="Cumulative Posterior Probability", scale=alt.Scale(domain=[0.0, 1.0]))
+        x_e = alt.X("rank:Q", title="Model Rank", axis=alt.Axis(tickMinStep=1))
+        y_e = alt.Y("cum_p:Q", title="Cumulative Model Probability", scale=alt.Scale(domain=[0.0, 1.0]))
         plt = alt.layer(
-            alt.Chart(mp_df).mark_line(strokeWidth=2.0).encode(x=x_e, y=y_e),
-            alt.Chart(mp_df).mark_point(filled=True, size=45).encode(
+            alt.Chart(mp_df).mark_line(strokeWidth=2.0, clip=True).encode(x=x_e, y=y_e),
+            alt.Chart(mp_df).mark_point(filled=True, size=45, clip=True).encode(
                 x=x_e,
                 y=y_e,
                 tooltip=[
@@ -893,8 +921,8 @@ def emit_bas_report(
                     alt.Tooltip("cum_p:Q", format=".4f", title="Cumulative P"),
                 ],
             ),
-        ).properties(width=pw_w, height=pw_h)
-        report.plot("modelProbabilitiesPlot", "Cumulative Model Probabilities", plt, width=pw_w, height=pw_h)
+        ).properties(width=460, height=300)
+        report.plot("modelProbabilitiesPlot", "Cumulative Model Probabilities", plt, width=460, height=300)
 
     if opts.residualsVsFittedPlot:
         plt = jg.residuals_plot(
@@ -903,10 +931,10 @@ def emit_bas_report(
             row_ids=rids,
             x_label="Predicted Value",
             y_label="Residuals",
-            width=pw_w,
-            height=pw_h,
+            width=460,
+            height=320,
         )
-        report.plot("residualsVsFittedPlot", "Residuals vs. Fitted (Model Averaged)", plt, width=pw_w, height=pw_h)
+        report.plot("residualsVsFittedPlot", "Residuals vs. Fitted (Model Averaged)", plt, width=460, height=320)
 
     if opts.qqPlot:
         plt = jg.qq_plot(
@@ -915,10 +943,10 @@ def emit_bas_report(
             x_label="Theoretical Quantiles",
             y_label="Standardized Residuals",
             standardize=True,
-            width=pw_w,
-            height=pw_h,
+            width=440,
+            height=320,
         )
-        report.plot("qqPlot", "Q-Q Plot of Model Averaged Residuals", plt, width=pw_w, height=pw_h)
+        report.plot("qqPlot", "Q-Q Plot of Model Averaged Residuals", plt, width=440, height=320)
 
     # 5. ExportBayesian Outputs (honor summaryType matching upstream R)
     _, resid_export, res_sds_export = cond_data["pred_by_summary"].get(

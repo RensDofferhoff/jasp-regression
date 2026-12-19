@@ -799,8 +799,6 @@ def Correlation(data: jasp.Dataset, opts: CorrelationOptions) -> jasp.Report:
 
     # Scatter Plots
     if opts.scatterPlot:
-        pw_w = max(opts.plotWidth, 300)
-        pw_h = max(opts.plotHeight, 240)
         if p_len == 2 or opts.pairwiseDisplay:
             for i in range(p_len - 1):
                 for j in range(i + 1, p_len):
@@ -841,11 +839,11 @@ def Correlation(data: jasp.Dataset, opts: CorrelationOptions) -> jasp.Report:
                         show_density=opts.scatterPlotDensity,
                         stat_text=stat_txt,
                         selectable=True,
-                        width=pw_w,
-                        height=pw_h,
+                        width=460,
+                        height=340,
                     )
                     pid = "scatterPlot" if p_len == 2 else f"scatterPlot_{i}_{j}"
-                    report.plot(pid, f"{disp_vars[i]} vs {disp_vars[j]}", sp, width=pw_w, height=pw_h)
+                    report.plot(pid, f"{disp_vars[i]} vs {disp_vars[j]}", sp, width=460, height=340)
         else:
             m_first = methods[0]
             smat = np.eye(p_len, dtype=np.float64)
@@ -864,12 +862,10 @@ def Correlation(data: jasp.Dataset, opts: CorrelationOptions) -> jasp.Report:
                 stat_prefix=r_sym[m_first],
             )
             if grid_sp is not None:
-                report.plot("scatterPlot", "Correlation Matrix Plot", grid_sp, width=max(pw_w, 480), height=440)
+                report.plot("scatterPlot", "Correlation Matrix Plot", grid_sp, width=480, height=440)
 
     # Heatmap Plots
     if opts.heatmapPlot:
-        pw_w = max(opts.plotWidth, 320)
-        pw_h = max(opts.plotHeight, 300)
         for m in methods:
             cmat = np.eye(p_len, dtype=np.float64)
             for i in range(p_len - 1):
@@ -886,10 +882,11 @@ def Correlation(data: jasp.Dataset, opts: CorrelationOptions) -> jasp.Report:
                 annotate=True,
                 value_format=".2f",
                 color_scheme="redblue",
+                domain=(-1.0, 1.0),
                 domain_mid=0.0,
-                width=pw_w,
-                height=pw_h,
+                width=440,
+                height=360,
             )
-            report.plot(f"heatmap_{m}", f"Heatmap: {r_title[m]}", hm, width=pw_w, height=pw_h)
+            report.plot(f"heatmap_{m}", f"Heatmap: {r_title[m]}", hm, width=440, height=360)
 
     return report

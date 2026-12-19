@@ -1617,8 +1617,6 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
                     report.plot(f"optimizationPlot_{p_idx_o}", f"Optimization Plot: {disp_map[f]}", plt_f, width=min(opts.plotWidth, 420), height=min(opts.plotHeight, 290))
 
     # 11. Diagnostic & Marginal Plots
-    pw_w = max(opts.plotWidth, 320)
-    pw_h = max(opts.plotHeight, 240)
     if opts.residualVsFittedPlot:
         plt = jg.residuals_plot(
             final["fitted"],
@@ -1626,10 +1624,10 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
             row_ids=rids,
             x_label="Predicted Value",
             y_label="Residuals",
-            width=pw_w,
-            height=pw_h,
+            width=460,
+            height=320,
         )
-        report.plot("residualVsFittedPlot", "Residuals vs. Predicted", plt, width=pw_w, height=pw_h)
+        report.plot("residualVsFittedPlot", "Residuals vs. Predicted", plt, width=460, height=320)
 
     if opts.residualVsDependentPlot:
         plt = jg.residuals_plot(
@@ -1638,10 +1636,10 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
             row_ids=rids,
             x_label=dep_disp,
             y_label="Residuals",
-            width=pw_w,
-            height=pw_h,
+            width=460,
+            height=320,
         )
-        report.plot("residualVsDependentPlot", "Residuals vs. Dependent", plt, width=pw_w, height=pw_h)
+        report.plot("residualVsDependentPlot", "Residuals vs. Dependent", plt, width=460, height=320)
 
     if opts.residualVsCovariatePlot:
         for j, cv in enumerate(covs, start=1):
@@ -1652,10 +1650,10 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
                 row_ids=rids,
                 x_label=disp_map[cv],
                 y_label="Residuals",
-                width=pw_w,
-                height=pw_h,
+                width=460,
+                height=320,
             )
-            report.plot(f"residualVsCovariatePlot_{j}", f"Residuals vs. {disp_map[cv]}", plt, width=pw_w, height=pw_h)
+            report.plot(f"residualVsCovariatePlot_{j}", f"Residuals vs. {disp_map[cv]}", plt, width=460, height=320)
 
     if opts.residualHistogramPlot:
         if opts.residualHistogramStandardizedPlot:
@@ -1666,8 +1664,8 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
         else:
             vals = final["residuals"]
             lbl = "Residuals"
-        plt = jg.histogram(vals, show_density_curve=True, x_label=lbl, width=pw_w, height=pw_h)
-        report.plot("residualHistogramPlot", f"Histogram of {lbl}", plt, width=pw_w, height=pw_h)
+        plt = jg.histogram(vals, show_density_curve=True, x_label=lbl, width=440, height=300)
+        report.plot("residualHistogramPlot", f"Histogram of {lbl}", plt, width=440, height=300)
 
     if opts.residualQqPlot:
         plt = jg.qq_plot(
@@ -1677,10 +1675,10 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
             y_label="Standardized Residuals",
             standardize=False,
             ci_level=opts.qqPlotCiLevel if opts.qqPlotCi else None,
-            width=pw_w,
-            height=pw_h,
+            width=440,
+            height=320,
         )
-        report.plot("residualQqPlot", "Q-Q Plot Standardized Residuals", plt, width=pw_w, height=pw_h)
+        report.plot("residualQqPlot", "Q-Q Plot Standardized Residuals", plt, width=440, height=320)
 
     # Added-variable Partial Regression Plots matching `regressionlinear.R:822-896,1707-1725`
     if opts.partialResidualPlot:
@@ -1729,10 +1727,10 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
                     ci_level=opts.partialResidualPlotCiLevel,
                     show_pi=opts.partialResidualPlotPredictionInterval,
                     pi_level=opts.partialResidualPlotPredictionIntervalLevel,
-                    width=pw_w,
-                    height=pw_h,
+                    width=460,
+                    height=340,
                 )
-                report.plot(f"partialResidualPlot_{p_idx_c}", f"Partial Plot: {disp_map[cv]}", plt, width=pw_w, height=pw_h)
+                report.plot(f"partialResidualPlot_{p_idx_c}", f"Partial Plot: {disp_map[cv]}", plt, width=460, height=340)
 
     # Multivariable Marginal Plots across covariates AND factors (`regressionlinear.R:2222-2291`)
     if opts.marginalPlot:
@@ -1771,38 +1769,22 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
                 )
                 Xg = dm_m.X
                 y_hat = Xg @ b_safe_m
-                if opts.marginalPlotCi:
-                    se_fit = np.sqrt(np.maximum(np.sum((Xg @ vcov_m) * Xg, axis=1), 0.0)) if vcov_m.size else np.zeros_like(y_hat)
-                    lo_m = y_hat - t_ci_m * se_fit
-                    hi_m = y_hat + t_ci_m * se_fit
-                    plt = plot_multi_interval(
-                        lvls_mp,
-                        y_hat.tolist(),
-                        lo_m.tolist(),
-                        hi_m.tolist(),
-                        x_label=disp_map[pv],
-                        y_label=dep_disp,
-                        interval_label=f"{opts.marginalPlotCiLevel * 100:g}% CI",
-                        connect=True,
-                        width=pw_w,
-                        height=pw_h,
-                    )
-                else:
-                    mp_df = pl.DataFrame({"x": lvls_mp, "y": y_hat.tolist()})
-                    x_enc = alt.X("x:N", title=jg.decode_label(disp_map[pv]), sort=lvls_mp)
-                    y_enc = alt.Y("y:Q", title=jg.decode_label(dep_disp), scale=alt.Scale(zero=False))
-                    plt = alt.layer(
-                        alt.Chart(mp_df).mark_line(color="#1f77b4", strokeWidth=1.8).encode(x=x_enc, y=y_enc),
-                        alt.Chart(mp_df).mark_point(filled=True, color="#1f77b4", size=64).encode(
-                            x=x_enc,
-                            y=y_enc,
-                            tooltip=[
-                                alt.Tooltip("x:N", title=jg.decode_label(disp_map[pv])),
-                                alt.Tooltip("y:Q", title=jg.decode_label(dep_disp), format=".4f"),
-                            ],
-                        ),
-                    ).properties(width=pw_w, height=pw_h)
-                report.plot(f"marginalPlot_{j_m}", f"Marginal Plot: {disp_map[pv]}", plt, width=pw_w, height=pw_h)
+                se_fit = np.sqrt(np.maximum(np.sum((Xg @ vcov_m) * Xg, axis=1), 0.0)) if vcov_m.size else np.zeros_like(y_hat)
+                lo_m = y_hat - t_ci_m * se_fit if opts.marginalPlotCi else y_hat
+                hi_m = y_hat + t_ci_m * se_fit if opts.marginalPlotCi else y_hat
+                plt = jg.descriptives_interval(
+                    lvls_mp,
+                    y_hat.tolist(),
+                    lo_m.tolist(),
+                    hi_m.tolist(),
+                    group_label=disp_map[pv],
+                    value_label=dep_disp,
+                    interval_label=f"{opts.marginalPlotCiLevel * 100:g}% CI" if opts.marginalPlotCi else "",
+                    connect_groups=True,
+                    width=460,
+                    height=320,
+                )
+                report.plot(f"marginalPlot_{j_m}", f"Marginal Plot: {disp_map[pv]}", plt, width=460, height=320)
             else:
                 x_obs = np.asarray(df_sub.get_column(pv).cast(pl.Float64).to_numpy(), dtype=np.float64)
                 y_obs = final["y"]
@@ -1828,30 +1810,25 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
                 y_lbl_m = jg.decode_label(dep_disp)
                 x_enc_m = alt.X("x:Q", title=x_lbl_m, scale=alt.Scale(zero=False))
                 y_enc_m = alt.Y("y:Q", title=y_lbl_m, scale=alt.Scale(zero=False))
+                # Canonical z-order: [area (CI), circle (selectable points), line (fit), *(optional PI lines)]
                 m_layers: list[alt.Chart] = []
                 if opts.marginalPlotCi and np.any(np.isfinite(se_fit)):
                     ci_df = pl.DataFrame({"x": gx.tolist(), "lo": (y_hat - t_ci_m * se_fit).tolist(), "hi": (y_hat + t_ci_m * se_fit).tolist()})
                     m_layers.append(
-                        alt.Chart(ci_df).mark_area(opacity=0.22).encode(
+                        alt.Chart(ci_df).mark_area(opacity=0.22, clip=True).encode(
                             x=x_enc_m,
                             y=alt.Y("lo:Q", title=y_lbl_m, scale=alt.Scale(zero=False)),
                             y2="hi:Q",
                         )
                     )
-                if opts.marginalPlotPredictionInterval and math.isfinite(sigma2_m):
-                    se_pred = np.sqrt(np.maximum(sigma2_m + se_fit ** 2, 0.0))
-                    for sign_p in (-1.0, 1.0):
-                        pi_df = pl.DataFrame({"x": gx.tolist(), "y": (y_hat + sign_p * t_pi_m * se_pred).tolist()})
-                        m_layers.append(alt.Chart(pi_df).mark_line(strokeDash=[4, 4], strokeWidth=1.4, opacity=0.75).encode(x=x_enc_m, y=y_enc_m))
-                m_layers.append(alt.Chart(pl.DataFrame({"x": gx.tolist(), "y": y_hat.tolist()})).mark_line(strokeWidth=2.0).encode(x=x_enc_m, y=y_enc_m))
                 sel_m = alt.selection_point(name="jasp_select", fields=["_row_id"], toggle=True)
                 pt_df_m = pl.DataFrame({"_row_id": rids.tolist(), "x": x_obs.tolist(), "y": y_obs.tolist()})
                 m_layers.append(
-                    alt.Chart(pt_df_m).mark_circle(stroke="#0f172a", strokeWidth=0.6).encode(
+                    alt.Chart(pt_df_m).mark_circle(stroke="#0f172a", strokeWidth=0.6, clip=True).encode(
                         x=x_enc_m,
                         y=y_enc_m,
-                        opacity=alt.when(sel_m).then(alt.value(0.85)).otherwise(alt.value(0.25)),
-                        size=alt.when(sel_m).then(alt.value(60)).otherwise(alt.value(34)),
+                        opacity=alt.when(sel_m).then(alt.value(0.9)).otherwise(alt.value(0.25)),
+                        size=alt.when(sel_m).then(alt.value(65)).otherwise(alt.value(36)),
                         tooltip=[
                             alt.Tooltip("_row_id:Q", title="Row"),
                             alt.Tooltip("x:Q", format=".3f", title=x_lbl_m),
@@ -1859,8 +1836,25 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
                         ],
                     ).add_params(sel_m)
                 )
-                plt = alt.layer(*m_layers).properties(width=pw_w, height=pw_h)
-                report.plot(f"marginalPlot_{j_m}", f"Marginal Plot: {disp_map[pv]}", plt, width=pw_w, height=pw_h)
+                m_layers.append(
+                    alt.Chart(pl.DataFrame({"x": gx.tolist(), "fit": y_hat.tolist()}))
+                    .mark_line(strokeWidth=2.0, clip=True)
+                    .encode(
+                        x=x_enc_m,
+                        y=alt.Y("fit:Q", title=y_lbl_m, scale=alt.Scale(zero=False)),
+                        tooltip=[
+                            alt.Tooltip("x:Q", format=".3f", title=x_lbl_m),
+                            alt.Tooltip("fit:Q", format=".3f", title=y_lbl_m),
+                        ],
+                    )
+                )
+                if opts.marginalPlotPredictionInterval and math.isfinite(sigma2_m):
+                    se_pred = np.sqrt(np.maximum(sigma2_m + se_fit ** 2, 0.0))
+                    for sign_p in (-1.0, 1.0):
+                        pi_df = pl.DataFrame({"x": gx.tolist(), "y": (y_hat + sign_p * t_pi_m * se_pred).tolist()})
+                        m_layers.append(alt.Chart(pi_df).mark_line(strokeDash=[4, 4], strokeWidth=1.4, opacity=0.75, clip=True).encode(x=x_enc_m, y=y_enc_m))
+                plt = alt.layer(*m_layers).properties(width=460, height=320)
+                report.plot(f"marginalPlot_{j_m}", f"Marginal Plot: {disp_map[pv]}", plt, width=460, height=320)
 
     # Descriptive plots (PR #542: Path 1 continuous x-axis scatter + lines; Path 2 categorical group means)
     h_axis = opts.descriptivePlotHorizontalAxis.strip()
@@ -1907,7 +1901,7 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
                 level="error",
             )
         elif horiz_is_scale:
-            # Path 1: Continuous horizontal axis -> scatter (optional dataPoints) + regression line(s) + CI
+            # Path 1: Continuous horizontal axis -> canonical jg.scatter (with points) or ribbon curves
             x_num = np.asarray(df_sub.get_column(h_axis).cast(pl.Float64).to_numpy(), dtype=np.float64)
             y_arr = final["y"]
             x_lbl_d = jg.decode_label(disp_map[h_axis])
@@ -1917,83 +1911,41 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
                 idx_p = [i for i, v in enumerate(p_bins) if v == p_lvl]
                 if len(idx_p) < 2:
                     continue
-                x_enc_d = alt.X("x:Q", title=x_lbl_d, scale=alt.Scale(zero=False))
-                y_enc_d = alt.Y("y:Q", title=y_lbl_d, scale=alt.Scale(zero=False))
-                sc_layers: list[alt.Chart] = []
-                if l_bins is not None:
-                    c_enc_d = alt.Color(
-                        "grp:N",
-                        title=l_lbl_d,
-                        sort=l_levels,
-                        scale=alt.Scale(domain=l_levels),
-                        legend=alt.Legend(title=l_lbl_d),
+                if opts.descriptivePlotDataPoints:
+                    grp_arg = [l_bins[i] for i in idx_p] if l_bins is not None else None
+                    grp_ord = [lv for lv in l_levels if grp_arg is not None and lv in grp_arg] if l_bins is not None else None
+                    plt_d = jg.scatter(
+                        x_num[idx_p],
+                        y_arr[idx_p],
+                        row_ids=rids[idx_p].tolist(),
+                        groups=grp_arg,
+                        group_order=grp_ord,
+                        x_label=x_lbl_d,
+                        y_label=y_lbl_d,
+                        group_label=l_lbl_d,
+                        add_regression=True,
+                        regression_type="linear",
+                        show_ci=opts.descriptivePlotErrorBar,
+                        ci_level=opts.descriptivePlotCiLevel,
+                        width=460,
+                        height=340,
                     )
-                    pt_rows_d: list[dict[str, Any]] = []
-                    line_rows_d: list[dict[str, Any]] = []
-                    ci_rows_d: list[dict[str, Any]] = []
-                    for g_lvl in l_levels:
-                        g_idx = [i for i in idx_p if l_bins[i] == g_lvl]
-                        if not g_idx:
+                else:
+                    # Lines + optional CI ribbon without scatter points
+                    xs_r: list[float] = []
+                    ys_r: list[float] = []
+                    los_r: list[float] = []
+                    his_r: list[float] = []
+                    sers_r: list[str] = []
+                    g_iter = l_levels if l_bins is not None else ["All"]
+                    for g_lvl in g_iter:
+                        g_idx = [i for i in idx_p if (l_bins is None or l_bins[i] == g_lvl)]
+                        if len(g_idx) < 2:
                             continue
                         xg = x_num[g_idx]
                         yg = y_arr[g_idx]
-                        if opts.descriptivePlotDataPoints:
-                            for k_pt, idx_orig in enumerate(g_idx):
-                                pt_rows_d.append({"_row_id": int(rids[idx_orig]), "x": float(xg[k_pt]), "y": float(yg[k_pt]), "grp": g_lvl})
-                        if len(xg) >= 2 and float(np.ptp(xg)) > 0.0:
-                            slope, inter = np.polyfit(xg, yg, 1)
-                            gx_g = np.linspace(float(xg.min()), float(xg.max()), 40)
-                            gy_g = inter + slope * gx_g
-                            for xv_g, yv_g in zip(gx_g, gy_g):
-                                line_rows_d.append({"x": float(xv_g), "y": float(yv_g), "grp": g_lvl})
-                            if opts.descriptivePlotErrorBar and len(xg) > 2:
-                                resid_g = yg - (inter + slope * xg)
-                                s2_g = float(np.sum(resid_g ** 2)) / (len(xg) - 2)
-                                xm_g = float(np.mean(xg))
-                                sxx_g = float(np.sum((xg - xm_g) ** 2))
-                                if sxx_g > 0.0:
-                                    se_g = np.sqrt(s2_g * (1.0 / len(xg) + ((gx_g - xm_g) ** 2) / sxx_g))
-                                    tc_g = float(stats.t.ppf(0.5 + 0.5 * opts.descriptivePlotCiLevel, df=len(xg) - 2))
-                                    for xv_g, yv_g, eg in zip(gx_g, gy_g, se_g):
-                                        ci_rows_d.append({"x": float(xv_g), "lo": float(yv_g - tc_g * eg), "hi": float(yv_g + tc_g * eg), "grp": g_lvl})
-                    if ci_rows_d:
-                        sc_layers.append(
-                            alt.Chart(pl.DataFrame(ci_rows_d)).mark_area(opacity=0.18).encode(
-                                x=x_enc_d,
-                                y=alt.Y("lo:Q", title=y_lbl_d, scale=alt.Scale(zero=False)),
-                                y2="hi:Q",
-                                color=c_enc_d,
-                            )
-                        )
-                    if line_rows_d:
-                        sc_layers.append(alt.Chart(pl.DataFrame(line_rows_d)).mark_line(strokeWidth=2.0).encode(x=x_enc_d, y=y_enc_d, color=c_enc_d))
-                    if pt_rows_d:
-                        sc_layers.append(
-                            alt.Chart(pl.DataFrame(pt_rows_d)).mark_circle(size=36, opacity=0.75).encode(
-                                x=x_enc_d,
-                                y=y_enc_d,
-                                color=c_enc_d,
-                                tooltip=[
-                                    alt.Tooltip("_row_id:Q", title="Row"),
-                                    alt.Tooltip("grp:N", title=l_lbl_d),
-                                    alt.Tooltip("x:Q", format=".3f", title=x_lbl_d),
-                                    alt.Tooltip("y:Q", format=".3f", title=y_lbl_d),
-                                ],
-                            )
-                        )
-                    if sc_layers:
-                        plt_d = (
-                            alt.layer(*sc_layers)
-                            .resolve_scale(color="shared")
-                            .resolve_legend(color="shared")
-                            .properties(width=pw_w, height=pw_h)
-                        )
-                    else:
-                        continue
-                else:
-                    xg = x_num[idx_p]
-                    yg = y_arr[idx_p]
-                    if len(xg) >= 2 and float(np.ptp(xg)) > 0.0:
+                        if float(np.ptp(xg)) <= 0.0:
+                            continue
                         slope, inter = np.polyfit(xg, yg, 1)
                         gx_g = np.linspace(float(xg.min()), float(xg.max()), 50)
                         gy_g = inter + slope * gx_g
@@ -2002,36 +1954,38 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
                             s2_g = float(np.sum(resid_g ** 2)) / (len(xg) - 2)
                             xm_g = float(np.mean(xg))
                             sxx_g = float(np.sum((xg - xm_g) ** 2))
-                            if sxx_g > 0.0:
-                                se_g = np.sqrt(s2_g * (1.0 / len(xg) + ((gx_g - xm_g) ** 2) / sxx_g))
-                                tc_g = float(stats.t.ppf(0.5 + 0.5 * opts.descriptivePlotCiLevel, df=len(xg) - 2))
-                                sc_layers.append(
-                                    alt.Chart(pl.DataFrame({"x": gx_g.tolist(), "lo": (gy_g - tc_g * se_g).tolist(), "hi": (gy_g + tc_g * se_g).tolist()}))
-                                    .mark_area(opacity=0.22)
-                                    .encode(x=x_enc_d, y=alt.Y("lo:Q", title=y_lbl_d, scale=alt.Scale(zero=False)), y2="hi:Q")
-                                )
-                        sc_layers.append(alt.Chart(pl.DataFrame({"x": gx_g.tolist(), "y": gy_g.tolist()})).mark_line(strokeWidth=2.0).encode(x=x_enc_d, y=y_enc_d))
-                    if opts.descriptivePlotDataPoints:
-                        sc_layers.append(
-                            alt.Chart(pl.DataFrame({"_row_id": rids[idx_p].tolist(), "x": xg.tolist(), "y": yg.tolist()}))
-                            .mark_circle(size=36, opacity=0.75)
-                            .encode(
-                                x=x_enc_d,
-                                y=y_enc_d,
-                                tooltip=[
-                                    alt.Tooltip("_row_id:Q", title="Row"),
-                                    alt.Tooltip("x:Q", format=".3f", title=x_lbl_d),
-                                    alt.Tooltip("y:Q", format=".3f", title=y_lbl_d),
-                                ],
-                            )
-                        )
-                    if not sc_layers:
+                            se_g = np.sqrt(s2_g * (1.0 / len(xg) + ((gx_g - xm_g) ** 2) / max(sxx_g, 1e-12))) if sxx_g > 0.0 else np.zeros_like(gx_g)
+                            tc_g = float(stats.t.ppf(0.5 + 0.5 * opts.descriptivePlotCiLevel, df=len(xg) - 2))
+                        else:
+                            se_g = np.zeros_like(gx_g)
+                            tc_g = 0.0
+                        xs_r.extend(gx_g.tolist())
+                        ys_r.extend(gy_g.tolist())
+                        los_r.extend((gy_g - tc_g * se_g).tolist())
+                        his_r.extend((gy_g + tc_g * se_g).tolist())
+                        sers_r.extend([g_lvl] * len(gx_g))
+                    if not xs_r:
                         continue
-                    plt_d = alt.layer(*sc_layers).properties(width=pw_w, height=pw_h)
+                    plt_d = jg.multi_series_interval(
+                        xs_r,
+                        ys_r,
+                        sers_r,
+                        ci_lower=los_r if opts.descriptivePlotErrorBar else None,
+                        ci_upper=his_r if opts.descriptivePlotErrorBar else None,
+                        series_order=g_iter,
+                        x_label=x_lbl_d,
+                        value_label=y_lbl_d,
+                        series_label=l_lbl_d,
+                        interval_label=f"{opts.descriptivePlotCiLevel * 100:g}% CI" if opts.descriptivePlotErrorBar else "",
+                        connect=True,
+                        ribbon=True,
+                        width=460,
+                        height=340,
+                    )
 
                 pid = "descriptivePlot" if len(p_levels) == 1 else f"descriptivePlot_{p_idx + 1}"
                 ptitle = f"{disp_map[h_axis]} - {dep_disp}" if len(p_levels) == 1 else f"{disp_map[h_axis]} - {dep_disp}: {disp_map[sep_p]} = {p_lvl}"
-                report.plot(pid, ptitle, plt_d, width=pw_w, height=pw_h)
+                report.plot(pid, ptitle, plt_d, width=460, height=340)
         else:
             # Path 2: Categorical horizontal axis -> group means + CI error bars
             x_bins, x_levels = _bin_grouping_series(
@@ -2085,12 +2039,12 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
                     y_label=dep_disp,
                     line_label=disp_map[sep_l] if sep_l in disp_map else "Line",
                     interval_label=f"{ci_pct}% CI" if opts.descriptivePlotErrorBar else "",
-                    width=pw_w,
-                    height=pw_h,
+                    width=460,
+                    height=320,
                 )
                 pid = "descriptivePlot" if len(p_levels) == 1 else f"descriptivePlot_{p_idx + 1}"
                 ptitle = "Descriptive Plot" if len(p_levels) == 1 else f"Descriptive Plot ({disp_map[sep_p]} = {p_lvl})"
-                report.plot(pid, ptitle, plt_d, width=pw_w, height=pw_h)
+                report.plot(pid, ptitle, plt_d, width=460, height=320)
 
     # 12. Save Residuals & Predictions back to dataset
     if opts.residualsSavedToData and opts.residualsSavedToDataColumn.strip():

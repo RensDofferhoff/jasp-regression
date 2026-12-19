@@ -28,6 +28,7 @@ from ._common import (
     normalize_ci_level,
     p_adjust_multi,
     parse_flat_terms,
+    plot_factor_residuals,
     plot_multi_interval,
     scatter_with_fit,
     unwrap_qml,
@@ -1689,7 +1690,7 @@ def _const_info_transform(family: str, mu: np.ndarray) -> tuple[np.ndarray, str]
     """Constant-information (variance-stabilizing) transformation for GLM residual plots."""
     if family in ("bernoulli", "binomial"):
         x_t = np.arcsin(np.sqrt(np.clip(mu, 0.0, 1.0)))
-        return x_t, "asin(sqrt(Fitted values))"
+        return x_t, "arcsin(sqrt(Fitted values))"
     if family == "poisson":
         return np.sqrt(np.maximum(mu, 0.0)), "sqrt(Fitted values)"
     if family == "gamma":
@@ -2164,8 +2165,6 @@ def GeneralizedLinearModel(data: jasp.Dataset, opts: GeneralizedLinearModelOptio
         report.table("casewiseTable", "Casewise Diagnostics", columns=cw_cols, rows=cw_rows)
 
     # 7. Diagnostic Plots (`commonglm.R`: standardized residuals + .constInfoTransform + factor support)
-    pw_w = max(opts.plotWidth, 320)
-    pw_h = max(opts.plotHeight, 240)
     if fit_res["kind"] == "glm" and mf_opt is not None:
         dm_full: DesignMatrix = fit_res["dm_full"]
         eta = mf_opt["linear_pred"]
@@ -2174,54 +2173,35 @@ def GeneralizedLinearModel(data: jasp.Dataset, opts: GeneralizedLinearModelOptio
 
         def _pred_resid_plot(pv: str, y_arr: np.ndarray, y_lbl: str, pid: str, ptitle: str) -> None:
             if pv in facs:
-                lvls_p = factor_levels.get(pv, [])
-                raw_p = [format_level_value(v) for v in df_sub.get_column(pv).to_list()]
-                means_l: list[float] = []
-                los_l: list[float] = []
-                his_l: list[float] = []
-                kept_l: list[str] = []
-                for lv in lvls_p:
-                    vals_lv = np.asarray([float(y_arr[k]) for k, r_s in enumerate(raw_p) if r_s == lv], dtype=np.float64)
-                    vals_lv = vals_lv[np.isfinite(vals_lv)]
-                    if len(vals_lv) == 0:
-                        continue
-                    kept_l.append(lv)
-                    mn_l = float(np.mean(vals_lv))
-                    se_l = float(np.std(vals_lv, ddof=1) / math.sqrt(len(vals_lv))) if len(vals_lv) > 1 else 0.0
-                    means_l.append(mn_l)
-                    los_l.append(mn_l - 1.96 * se_l)
-                    his_l.append(mn_l + 1.96 * se_l)
-                if kept_l:
-                    plt_f = plot_multi_interval(
-                        kept_l,
-                        means_l,
-                        los_l,
-                        his_l,
-                        x_label=disp_map[pv],
-                        y_label=y_lbl,
-                        interval_label="95% CI",
-                        connect=False,
-                        width=pw_w,
-                        height=pw_h,
-                    )
-                    report.plot(pid, ptitle, plt_f, width=pw_w, height=pw_h)
+                plt_f = plot_factor_residuals(
+                    df_sub.get_column(pv).to_list(),
+                    y_arr,
+                    row_ids=rids,
+                    group_order=factor_levels.get(pv),
+                    x_label=disp_map[pv],
+                    y_label=y_lbl,
+                    width=460,
+                    height=320,
+                )
+                if plt_f is not None:
+                    report.plot(pid, ptitle, plt_f, width=460, height=320)
             else:
                 xv = np.asarray(df_sub.get_column(pv).cast(pl.Float64).to_numpy(), dtype=np.float64)
                 report.plot(
                     pid,
                     ptitle,
-                    jg.residuals_plot(xv, y_arr, row_ids=rids, x_label=disp_map[pv], y_label=y_lbl, width=pw_w, height=pw_h),
-                    width=pw_w,
-                    height=pw_h,
+                    jg.residuals_plot(xv, y_arr, row_ids=rids, x_label=disp_map[pv], y_label=y_lbl, width=460, height=320),
+                    width=460,
+                    height=320,
                 )
 
         if opts.devianceResidualVsFittedPlot:
             report.plot(
                 "devVsFitted",
                 "Deviance Residuals vs. Fitted",
-                jg.residuals_plot(mu_trans, fit_res["rstandard_dev"], row_ids=rids, x_label=mu_trans_lbl, y_label="Standardized Deviance Residual", width=pw_w, height=pw_h),
-                width=pw_w,
-                height=pw_h,
+                jg.residuals_plot(mu_trans, fit_res["rstandard_dev"], row_ids=rids, x_label=mu_trans_lbl, y_label="Standardized Deviance Residual", width=460, height=320),
+                width=460,
+                height=320,
             )
         if opts.devianceResidualVsPredictorPlot:
             for j, pv in enumerate(all_preds, start=1):
@@ -2230,17 +2210,17 @@ def GeneralizedLinearModel(data: jasp.Dataset, opts: GeneralizedLinearModelOptio
             report.plot(
                 "devQq",
                 "Deviance Residual Q-Q Plot",
-                jg.qq_plot(fit_res["rstandard_dev"], row_ids=rids, y_label="Std. Deviance Residuals", standardize=False, width=pw_w, height=pw_h),
-                width=pw_w,
-                height=pw_h,
+                jg.qq_plot(fit_res["rstandard_dev"], row_ids=rids, y_label="Std. Deviance Residuals", standardize=False, width=440, height=320),
+                width=440,
+                height=320,
             )
         if opts.pearsonResidualVsFittedPlot:
             report.plot(
                 "pearVsFitted",
                 "Pearson Residuals vs. Fitted",
-                jg.residuals_plot(mu_trans, fit_res["rstandard_pear"], row_ids=rids, x_label=mu_trans_lbl, y_label="Standardized Pearson Residual", width=pw_w, height=pw_h),
-                width=pw_w,
-                height=pw_h,
+                jg.residuals_plot(mu_trans, fit_res["rstandard_pear"], row_ids=rids, x_label=mu_trans_lbl, y_label="Standardized Pearson Residual", width=460, height=320),
+                width=460,
+                height=320,
             )
         if opts.pearsonResidualVsPredictorPlot:
             for j, pv in enumerate(all_preds, start=1):
@@ -2249,17 +2229,17 @@ def GeneralizedLinearModel(data: jasp.Dataset, opts: GeneralizedLinearModelOptio
             report.plot(
                 "pearQq",
                 "Pearson Residual Q-Q Plot",
-                jg.qq_plot(fit_res["rstandard_pear"], row_ids=rids, y_label="Std. Pearson Residuals", standardize=False, width=pw_w, height=pw_h),
-                width=pw_w,
-                height=pw_h,
+                jg.qq_plot(fit_res["rstandard_pear"], row_ids=rids, y_label="Std. Pearson Residuals", standardize=False, width=440, height=320),
+                width=440,
+                height=320,
             )
         if opts.quantileResidualVsFittedPlot and qres_std is not None:
             report.plot(
                 "quantVsFitted",
                 "Quantile Residuals vs. Fitted",
-                jg.residuals_plot(mu_trans, qres_std, row_ids=rids, x_label=mu_trans_lbl, y_label="Standardized Quantile Residual", width=pw_w, height=pw_h),
-                width=pw_w,
-                height=pw_h,
+                jg.residuals_plot(mu_trans, qres_std, row_ids=rids, x_label=mu_trans_lbl, y_label="Standardized Quantile Residual", width=460, height=320),
+                width=460,
+                height=320,
             )
         if opts.quantileResidualVsPredictorPlot and qres_std is not None:
             for j, pv in enumerate(all_preds, start=1):
@@ -2268,18 +2248,18 @@ def GeneralizedLinearModel(data: jasp.Dataset, opts: GeneralizedLinearModelOptio
             report.plot(
                 "quantQq",
                 "Quantile Residual Q-Q Plot",
-                jg.qq_plot(qres_std, row_ids=rids, y_label="Std. Quantile Residuals", standardize=False, width=pw_w, height=pw_h),
-                width=pw_w,
-                height=pw_h,
+                jg.qq_plot(qres_std, row_ids=rids, y_label="Std. Quantile Residuals", standardize=False, width=440, height=320),
+                width=440,
+                height=320,
             )
         if opts.workingResponseVsLinearPredictorPlot:
             z_work = eta + mf_opt["res_work"]
             report.plot(
                 "workingRespPlot",
                 "Working Response vs. Linear Predictor",
-                jg.residuals_plot(eta, z_work, row_ids=rids, x_label="Linear Predictor", y_label="Working Response", zero_line=False, width=pw_w, height=pw_h),
-                width=pw_w,
-                height=pw_h,
+                jg.residuals_plot(eta, z_work, row_ids=rids, x_label="Linear Predictor", y_label="Working Response", zero_line=False, width=460, height=320),
+                width=460,
+                height=320,
             )
         if opts.partialResidualPlot:
             wt_irls = np.maximum(
@@ -2306,9 +2286,9 @@ def GeneralizedLinearModel(data: jasp.Dataset, opts: GeneralizedLinearModelOptio
                     report.plot(
                         f"glmPartialPlot_{pr_idx}",
                         f"Partial Plot: {disp_map[pv]}",
-                        scatter_with_fit(xv, pr_y, row_ids=rids, x_label=disp_map[pv], y_label=f"Partial residual for {disp_map[pv]}", regression_type="smooth", width=pw_w, height=pw_h),
-                        width=pw_w,
-                        height=pw_h,
+                        jg.residuals_plot(xv, pr_y, row_ids=rids, x_label=disp_map[pv], y_label=f"Partial residual for {disp_map[pv]}", zero_line=False, add_smooth=True, width=460, height=320),
+                        width=460,
+                        height=320,
                     )
 
     # 8. Export Residuals & Predictions (`raw` saves working residuals matching R `model$residuals`)
