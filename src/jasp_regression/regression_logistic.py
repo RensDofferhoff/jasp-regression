@@ -32,6 +32,8 @@ from ._common import (
     plot_logistic_prob,
     plot_multi_interval,
     plot_roc_or_pr_with_cutoffs,
+    remap_term_dict,
+    resolve_dm_labels,
     scatter_with_fit,
     vif_from_vcov,
     vovk_sellke_mpr,
@@ -295,7 +297,7 @@ def _fit_logit_terms(
     w: np.ndarray | None,
     terms: Sequence[Sequence[str]],
     factor_cols: Sequence[str],
-    disp_map: dict[str, str],
+    disp_map: dict[str, str] | None,
     factor_levels: dict[str, list[str]],
     intercept: bool,
     *,
@@ -406,7 +408,6 @@ def _step_glm_models(
     cand_terms: list[list[str]],
     nuis_terms: list[list[str]],
     factor_cols: Sequence[str],
-    disp_map: dict[str, str],
     factor_levels: dict[str, list[str]],
     intercept: bool,
     method: str,
@@ -417,7 +418,7 @@ def _step_glm_models(
 
     if method == "backward":
         active = [True] * len(pool_terms)
-        cur = _fit_logit_terms(df, y01, w, [*nuis_terms, *pool_terms], factor_cols, disp_map, factor_levels, intercept, full_diagnostics=False)
+        cur = _fit_logit_terms(df, y01, w, [*nuis_terms, *pool_terms], factor_cols, None, factor_levels, intercept, full_diagnostics=False)
         seq.append(cur)
         while True:
             jasp.check_cancelled()
@@ -428,18 +429,18 @@ def _step_glm_models(
             best_aic = cur["AIC"]
             for idx in act_idx:
                 rem = [*nuis_terms, *[pool_terms[i] for i in act_idx if i != idx]]
-                sub_m = _fit_logit_terms(df, y01, w, rem, factor_cols, disp_map, factor_levels, intercept, full_diagnostics=False)
+                sub_m = _fit_logit_terms(df, y01, w, rem, factor_cols, None, factor_levels, intercept, full_diagnostics=False)
                 if sub_m["AIC"] + 1e-8 < best_aic:
                     best_aic = sub_m["AIC"]
                     best_drop = idx
             if best_drop is None:
                 break
             active[best_drop] = False
-            cur = _fit_logit_terms(df, y01, w, [*nuis_terms, *[pool_terms[i] for i, a in enumerate(active) if a]], factor_cols, disp_map, factor_levels, intercept, full_diagnostics=False)
+            cur = _fit_logit_terms(df, y01, w, [*nuis_terms, *[pool_terms[i] for i, a in enumerate(active) if a]], factor_cols, None, factor_levels, intercept, full_diagnostics=False)
             seq.append(cur)
     else:
         active = [False] * len(pool_terms)
-        cur = _fit_logit_terms(df, y01, w, nuis_terms, factor_cols, disp_map, factor_levels, intercept, full_diagnostics=False)
+        cur = _fit_logit_terms(df, y01, w, nuis_terms, factor_cols, None, factor_levels, intercept, full_diagnostics=False)
         seq.append(cur)
         while True:
             jasp.check_cancelled()
@@ -455,7 +456,7 @@ def _step_glm_models(
                     w,
                     [*nuis_terms, *[pool_terms[i] for i, a in enumerate(active) if a], pool_terms[idx]],
                     factor_cols,
-                    disp_map,
+                    None,
                     factor_levels,
                     intercept,
                     full_diagnostics=False,
@@ -466,7 +467,7 @@ def _step_glm_models(
             if best_add is None:
                 break
             active[best_add] = True
-            cur = _fit_logit_terms(df, y01, w, [*nuis_terms, *[pool_terms[i] for i, a in enumerate(active) if a]], factor_cols, disp_map, factor_levels, intercept, full_diagnostics=False)
+            cur = _fit_logit_terms(df, y01, w, [*nuis_terms, *[pool_terms[i] for i, a in enumerate(active) if a]], factor_cols, None, factor_levels, intercept, full_diagnostics=False)
             seq.append(cur)
 
             if method == "stepwise":
@@ -479,18 +480,18 @@ def _step_glm_models(
                     best_aic = cur["AIC"]
                     for idx in act_idx:
                         rem = [*nuis_terms, *[pool_terms[i] for i in act_idx if i != idx]]
-                        sub_m = _fit_logit_terms(df, y01, w, rem, factor_cols, disp_map, factor_levels, intercept, full_diagnostics=False)
+                        sub_m = _fit_logit_terms(df, y01, w, rem, factor_cols, None, factor_levels, intercept, full_diagnostics=False)
                         if sub_m["AIC"] + 1e-8 < best_aic:
                             best_aic = sub_m["AIC"]
                             best_drop = idx
                     if best_drop is None:
                         break
                     active[best_drop] = False
-                    cur = _fit_logit_terms(df, y01, w, [*nuis_terms, *[pool_terms[i] for i, a in enumerate(active) if a]], factor_cols, disp_map, factor_levels, intercept, full_diagnostics=False)
+                    cur = _fit_logit_terms(df, y01, w, [*nuis_terms, *[pool_terms[i] for i, a in enumerate(active) if a]], factor_cols, None, factor_levels, intercept, full_diagnostics=False)
                     seq.append(cur)
 
     return [
-        _fit_logit_terms(df, y01, w, m["terms"], factor_cols, disp_map, factor_levels, intercept, full_diagnostics=True)
+        _fit_logit_terms(df, y01, w, m["terms"], factor_cols, None, factor_levels, intercept, full_diagnostics=True)
         for m in seq
     ]
 
@@ -501,7 +502,6 @@ def _logit_fit_step(
     y01: np.ndarray,
     w_col: str,
     factor_cols: list[str],
-    disp_map: dict[str, str],
     factor_levels: dict[str, list[str]],
     blocks: list[list[list[str]]],
     intercept: bool,
@@ -514,12 +514,12 @@ def _logit_fit_step(
     )
     if method == "enter" or not blocks:
         return [
-            _fit_logit_terms(df_sub, y01, w, blk, factor_cols, disp_map, factor_levels, intercept, full_diagnostics=True)
+            _fit_logit_terms(df_sub, y01, w, blk, factor_cols, None, factor_levels, intercept, full_diagnostics=True)
             for blk in blocks
         ]
     nuis_terms = blocks[0] if len(blocks) >= 2 else []
     cand_terms = blocks[-1]
-    return _step_glm_models(df_sub, y01, w, cand_terms, nuis_terms, factor_cols, disp_map, factor_levels, intercept, method)
+    return _step_glm_models(df_sub, y01, w, cand_terms, nuis_terms, factor_cols, factor_levels, intercept, method)
 
 
 def _standardize_df_covariates(df: pl.DataFrame, covs: Sequence[str]) -> pl.DataFrame:
@@ -535,95 +535,120 @@ def _standardize_df_covariates(df: pl.DataFrame, covs: Sequence[str]) -> pl.Data
     return df.with_columns(exprs) if exprs else df
 
 
-@jasp.step(cache="auto")
-def _logit_boot_step(
-    df_sub: pl.DataFrame,
+@jasp.step(cache="always")
+def _logit_boot_block_step(
+    df_block: pl.DataFrame | None,
+    y01: np.ndarray,
+    w_col: str,
+    factor_cols: list[str],
+    factor_levels: dict[str, list[str]],
+    terms: list[list[str]],
+    intercept: bool,
+    R_boot: int,
+    seed: int = 1,
+) -> dict[str, Any]:
+    """Seeded raw bootstrap replicates (beta, robust SE, jackknife) for one logistic block."""
+    jasp.check_cancelled()
+    n = len(y01)
+    w_full = (
+        np.asarray(df_block.get_column(w_col).cast(pl.Float64).to_numpy(), dtype=np.float64)
+        if (w_col and df_block is not None)
+        else np.ones(n, dtype=np.float64)
+    )
+    if df_block is not None and terms:
+        dm = build_design_matrix(df_block, terms, factor_cols, disp_map=None, intercept=intercept, factor_levels_override=factor_levels)
+        X = dm.X
+    else:
+        X = np.ones((n, 1), dtype=np.float64) if intercept else np.empty((n, 0), dtype=np.float64)
+    p = X.shape[1]
+    if p == 0:
+        return {"t0": np.empty(0), "boot_mat": np.empty((0, 0)), "rse_mat": np.empty((0, 0)), "jack_mat": None}
+
+    fit0 = fit_logistic_irls(X, y01, w_full, has_intercept=intercept, max_iter=35)
+    t0 = fit0["beta"]
+    mu0 = fit0["fitted"]
+    hat0 = fit0["hat"]
+    keep0 = fit0["keep_idx"]
+
+    # 1-step GLM LOO jackknife for BCa acceleration across all n
+    jack_mat: np.ndarray | None = None
+    if keep0:
+        jack_mat = np.full((n, p), float("nan"), dtype=np.float64)
+        Xa0 = X[:, keep0]
+        va0 = fit0["vcov"][np.ix_(keep0, keep0)]
+        one_m_h = np.maximum(1.0 - hat0, 1e-12)
+        db = (Xa0 @ va0) * ((w_full * (y01.astype(np.float64) - mu0)) / one_m_h)[:, None]
+        jack_mat[:, keep0] = t0[None, keep0] - db
+
+    rng = np.random.default_rng(int(seed))
+    boot_mat = np.full((R_boot, p), float("nan"), dtype=np.float64)
+    rse_mat = np.full((R_boot, p), float("nan"), dtype=np.float64)
+    for b in range(R_boot):
+        if b % 50 == 0:
+            jasp.check_cancelled()
+        idx = rng.integers(0, n, size=n)
+        if len(np.unique(y01[idx])) < 2:
+            continue
+        try:
+            fb = fit_logistic_irls(X[idx, :], y01[idx], w_full[idx], has_intercept=intercept, max_iter=25)
+            boot_mat[b, :] = fb["beta"]
+            rse_mat[b, :] = fb["se_robust"]
+        except Exception:
+            pass
+
+    return {"t0": t0, "boot_mat": boot_mat, "rse_mat": rse_mat, "jack_mat": jack_mat}
+
+
+@jasp.step(cache="always")
+def _logit_boot_std_block_step(
+    df_block: pl.DataFrame | None,
     y01: np.ndarray,
     w_col: str,
     cov_cols: list[str],
     factor_cols: list[str],
-    disp_map: dict[str, str],
     factor_levels: dict[str, list[str]],
-    blocks_terms: list[list[list[str]]],
+    terms: list[list[str]],
     intercept: bool,
     R_boot: int,
-    ci_level: float,
-    want_std: bool,
-    robust_se: bool,
-) -> list[dict[str, Any]]:
+    seed: int = 1,
+) -> np.ndarray:
+    """Seeded standardized-covariate bootstrap replicates for one logistic block (independent of base step)."""
+    jasp.check_cancelled()
     n = len(y01)
     w_full = (
-        np.asarray(df_sub.get_column(w_col).cast(pl.Float64).to_numpy(), dtype=np.float64)
-        if w_col
+        np.asarray(df_block.get_column(w_col).cast(pl.Float64).to_numpy(), dtype=np.float64)
+        if (w_col and df_block is not None)
         else np.ones(n, dtype=np.float64)
     )
-    rng = np.random.default_rng(1)
-    out: list[dict[str, Any]] = []
-    for terms in blocks_terms:
-        jasp.check_cancelled()
-        dm = build_design_matrix(df_sub, terms, factor_cols, disp_map, intercept=intercept, factor_levels_override=factor_levels)
-        X = dm.X
-        p = X.shape[1]
-        if p == 0:
-            out.append({"est": np.empty(0), "bias": np.empty(0), "se": np.empty(0), "std": np.empty(0), "or": np.empty(0), "lo": np.empty(0), "hi": np.empty(0)})
+    if df_block is not None and terms:
+        df_std_base = _standardize_df_covariates(df_block, cov_cols)
+        X_std = build_design_matrix(
+            df_std_base,
+            terms,
+            factor_cols,
+            disp_map=None,
+            intercept=intercept,
+            factor_levels_override=factor_levels,
+        ).X
+    else:
+        X_std = np.ones((n, 1), dtype=np.float64) if intercept else np.empty((n, 0), dtype=np.float64)
+    p = X_std.shape[1]
+    if p == 0:
+        return np.empty((0, 0), dtype=np.float64)
+    rng = np.random.default_rng(int(seed))
+    std_mat = np.full((R_boot, p), float("nan"), dtype=np.float64)
+    for b in range(R_boot):
+        if b % 50 == 0:
+            jasp.check_cancelled()
+        idx = rng.integers(0, n, size=n)
+        if len(np.unique(y01[idx])) < 2:
             continue
-        fit0 = fit_logistic_irls(X, y01, w_full, has_intercept=intercept, max_iter=35)
-        t0 = fit0["beta"]
-        mu0 = fit0["fitted"]
-        hat0 = fit0["hat"]
-        keep0 = fit0["keep_idx"]
-
-        # 1-step GLM LOO jackknife for BCa acceleration across all n
-        jack_mat: np.ndarray | None = None
-        if keep0:
-            jack_mat = np.full((n, p), float("nan"), dtype=np.float64)
-            Xa0 = X[:, keep0]
-            va0 = fit0["vcov"][np.ix_(keep0, keep0)]
-            one_m_h = np.maximum(1.0 - hat0, 1e-12)
-            db = (Xa0 @ va0) * ((w_full * (y01.astype(np.float64) - mu0)) / one_m_h)[:, None]
-            jack_mat[:, keep0] = t0[None, keep0] - db
-
-        boot_mat = np.full((R_boot, p), float("nan"), dtype=np.float64)
-        rse_mat = np.full((R_boot, p), float("nan"), dtype=np.float64) if robust_se else None
-        std_mat = np.full((R_boot, p), float("nan"), dtype=np.float64) if want_std else None
-
-        df_std_base = _standardize_df_covariates(df_sub, cov_cols) if want_std else None
-        X_std = (
-            build_design_matrix(df_std_base, terms, factor_cols, disp_map, intercept=intercept, factor_levels_override=factor_levels).X
-            if df_std_base is not None
-            else None
-        )
-
-        for b in range(R_boot):
-            if b % 50 == 0:
-                jasp.check_cancelled()
-            idx = rng.integers(0, n, size=n)
-            if len(np.unique(y01[idx])) < 2:
-                continue
-            try:
-                fb = fit_logistic_irls(X[idx, :], y01[idx], w_full[idx], has_intercept=intercept, max_iter=25)
-                boot_mat[b, :] = fb["beta"]
-                if rse_mat is not None:
-                    rse_mat[b, :] = fb["se_robust"]
-                if std_mat is not None and X_std is not None:
-                    # Rescale each covariate to replicate SD cleanly before fitting
-                    fb_s = fit_logistic_irls(X_std[idx, :], y01[idx], w_full[idx], has_intercept=intercept, max_iter=20)
-                    std_mat[b, :] = fb_s["beta"]
-            except Exception:
-                pass
-
-        est_b = np.nanmedian(boot_mat, axis=0)
-        bias_b = np.nanmean(boot_mat, axis=0) - t0
-        se_b = np.nanmedian(rse_mat, axis=0) if rse_mat is not None else np.nanstd(boot_mat, axis=0, ddof=1)
-        std_b = np.nanmedian(std_mat, axis=0) if std_mat is not None else np.full(p, float("nan"), dtype=np.float64)
-        or_b = np.nanmedian(np.exp(np.clip(boot_mat, -700.0, 700.0)), axis=0)
-        lo_b = np.empty(p, dtype=np.float64)
-        hi_b = np.empty(p, dtype=np.float64)
-        for k in range(p):
-            jv = jack_mat[:, k] if jack_mat is not None else None
-            lo_b[k], hi_b[k] = bca_bootstrap_ci(boot_mat[:, k], float(t0[k]), jv, ci_level)
-        out.append({"est": est_b, "bias": bias_b, "se": se_b, "std": std_b, "or": or_b, "lo": lo_b, "hi": hi_b})
-    return out
+        try:
+            fb_s = fit_logistic_irls(X_std[idx, :], y01[idx], w_full[idx], has_intercept=intercept, max_iter=20)
+            std_mat[b, :] = fb_s["beta"]
+        except Exception:
+            pass
+    return std_mat
 
 
 @jasp.analysis("RegressionLogistic")
@@ -664,17 +689,27 @@ def RegressionLogistic(data: jasp.Dataset, opts: RegressionLogisticOptions) -> j
         lvls, _ = factor_levels_and_codes(df_sub.get_column(fc))
         factor_levels[fc] = lvls
 
-    fitted_models = _logit_fit_step(
+    fitted_models_raw = _logit_fit_step(
         df_sub=df_sub,
         y01=dep_codes,
         w_col=w_col,
         factor_cols=facs,
-        disp_map=disp_map,
         factor_levels=factor_levels,
         blocks=blocks,
         intercept=opts.interceptTerm,
         method=opts.method,
     )
+
+    # Decode display labels at report time without mutating cached step outputs
+    fitted_models: list[dict[str, Any]] = []
+    for mi_raw in fitted_models_raw:
+        raw_dm: DesignMatrix = mi_raw["dm"]
+        disp_dm = resolve_dm_labels(raw_dm, disp_map)
+        mi_dec = dict(mi_raw)
+        mi_dec["dm"] = disp_dm
+        if "vifs" in mi_raw:
+            mi_dec["vifs"] = remap_term_dict(mi_raw["vifs"], raw_dm.term_labels, disp_dm.term_labels)
+        fitted_models.append(mi_dec)
 
     n_mod = len(fitted_models)
     first_empty = len(fitted_models[0]["terms"]) == 0
@@ -841,21 +876,62 @@ def RegressionLogistic(data: jasp.Dataset, opts: RegressionLogisticOptions) -> j
         )
 
         if opts.coefficientBootstrap:
-            boot_res = _logit_boot_step(
-                df_sub=df_sub,
-                y01=dep_codes,
-                w_col=w_col,
-                cov_cols=covs,
-                factor_cols=facs,
-                disp_map=disp_map,
-                factor_levels=factor_levels,
-                blocks_terms=[m["terms"] for m in fitted_models],
-                intercept=opts.interceptTerm,
-                R_boot=opts.coefficientBootstrapSamples,
-                ci_level=opts.coefficientCiLevel,
-                want_std=opts.coefficientStandardized,
-                robust_se=opts.robustSe,
-            )
+            # Loop per block outside @jasp.step; format SE/std/OR/BCa CIs outside so toggling them hits cache
+            boot_res: list[dict[str, Any]] = []
+            fac_set_all = set(facs)
+            for mi in fitted_models:
+                b_terms = mi["terms"]
+                b_vars = sorted({v for t in b_terms for v in t})
+                b_cols_keep = list(dict.fromkeys(c for c in (w_col, *b_vars) if c))
+                b_facs = [f for f in facs if f in b_vars]
+                b_covs = [c for c in covs if c in b_vars]
+                b_lvls = {f: factor_levels[f] for f in b_facs if f in fac_set_all}
+                df_blk = df_sub.select(b_cols_keep) if b_cols_keep else None
+                raw_b = _logit_boot_block_step(
+                    df_block=df_blk,
+                    y01=dep_codes,
+                    w_col=w_col,
+                    factor_cols=b_facs,
+                    factor_levels=b_lvls,
+                    terms=b_terms,
+                    intercept=opts.interceptTerm,
+                    R_boot=opts.coefficientBootstrapSamples,
+                    seed=1,
+                )
+                t0 = raw_b["t0"]
+                boot_mat = raw_b["boot_mat"]
+                rse_mat = raw_b["rse_mat"]
+                jack_mat = raw_b["jack_mat"]
+                p_b = len(t0)
+                if p_b == 0:
+                    boot_res.append({"est": np.empty(0), "bias": np.empty(0), "se": np.empty(0), "std": np.empty(0), "or": np.empty(0), "lo": np.empty(0), "hi": np.empty(0)})
+                    continue
+                if opts.coefficientStandardized:
+                    std_mat = _logit_boot_std_block_step(
+                        df_block=df_blk,
+                        y01=dep_codes,
+                        w_col=w_col,
+                        cov_cols=b_covs,
+                        factor_cols=b_facs,
+                        factor_levels=b_lvls,
+                        terms=b_terms,
+                        intercept=opts.interceptTerm,
+                        R_boot=opts.coefficientBootstrapSamples,
+                        seed=1,
+                    )
+                    std_b = np.nanmedian(std_mat, axis=0)
+                else:
+                    std_b = np.full(p_b, float("nan"), dtype=np.float64)
+                est_b = np.nanmedian(boot_mat, axis=0)
+                bias_b = np.nanmean(boot_mat, axis=0) - t0
+                se_b = np.nanmedian(rse_mat, axis=0) if opts.robustSe else np.nanstd(boot_mat, axis=0, ddof=1)
+                or_b = np.nanmedian(np.exp(np.clip(boot_mat, -700.0, 700.0)), axis=0)
+                lo_b = np.empty(p_b, dtype=np.float64)
+                hi_b = np.empty(p_b, dtype=np.float64)
+                for k in range(p_b):
+                    jv = jack_mat[:, k] if jack_mat is not None else None
+                    lo_b[k], hi_b[k] = bca_bootstrap_ci(boot_mat[:, k], float(t0[k]), jv, opts.coefficientCiLevel)
+                boot_res.append({"est": est_b, "bias": bias_b, "se": se_b, "std": std_b, "or": or_b, "lo": lo_b, "hi": hi_b})
             b_cols: list[dict[str, Any]] = [
                 {"key": "model", "label": "Model", "type": "string"},
                 {"key": "param", "label": "", "type": "string"},

@@ -30,6 +30,8 @@ from ._common import (
     parse_flat_terms,
     plot_factor_residuals,
     plot_multi_interval,
+    remap_term_dict,
+    resolve_dm_labels,
     scatter_with_fit,
     unwrap_qml,
     vif_from_vcov,
@@ -1167,11 +1169,10 @@ def _glm_fit_step(
     dep: str,
     y_num: np.ndarray,
     y_codes: np.ndarray | None,
-    dep_levels: list[str],
+    n_classes: int,
     w_col: str,
     off_col: str,
     factor_cols: list[str],
-    disp_map: dict[str, str],
     factor_levels: dict[str, list[str]],
     terms: list[list[str]],
     nuisance: list[bool],
@@ -1193,8 +1194,8 @@ def _glm_fit_step(
     )
 
     null_terms = [t for t, is_n in zip(terms, nuisance) if is_n]
-    dm_null = build_design_matrix(df_sub, null_terms, factor_cols, disp_map, intercept=intercept, factor_levels_override=factor_levels)
-    dm_full = build_design_matrix(df_sub, terms, factor_cols, disp_map, intercept=intercept, factor_levels_override=factor_levels)
+    dm_null = build_design_matrix(df_sub, null_terms, factor_cols, disp_map=None, intercept=intercept, factor_levels_override=factor_levels)
+    dm_full = build_design_matrix(df_sub, terms, factor_cols, disp_map=None, intercept=intercept, factor_levels_override=factor_levels)
 
     if family != "other":
         m_null = _fit_edm_glm(dm_null.X, y_num, w_vec, off_vec, family, link, has_intercept=intercept)
@@ -1289,7 +1290,7 @@ def _glm_fit_step(
 
     # Other models
     assert y_codes is not None
-    n_cls = len(dep_levels)
+    n_cls = int(n_classes)
     if other_model == "firthLogistic":
         m0 = _fit_firth_logistic(dm_null.X, y_codes, w=w_vec, offset=off_vec)
         m1 = _fit_firth_logistic(dm_full.X, y_codes, w=w_vec, offset=off_vec)
@@ -1304,7 +1305,6 @@ def _glm_fit_step(
             "uses_f": False,
             "dm_full": dm_full,
             "m_firth": m1,
-            "names": dm_full.col_names_raw,
             "beta": m1["beta"],
             "se": m1["se"],
             "stat": m1["stat"],
@@ -1330,9 +1330,10 @@ def _glm_fit_step(
             "vifs": None,
         }
 
+    dummy_cls = [str(c) for c in range(n_cls)]
     if other_model == "multinomialLogistic":
-        m0 = _fit_multinomial_logistic(dm_null.X, y_codes, n_cls, dm_null.col_names_raw, dep_levels, w=w_vec, offset=off_vec)
-        m1 = _fit_multinomial_logistic(dm_full.X, y_codes, n_cls, dm_full.col_names_raw, dep_levels, w=w_vec, offset=off_vec)
+        m0 = _fit_multinomial_logistic(dm_null.X, y_codes, n_cls, dm_null.col_names_raw, dummy_cls, w=w_vec, offset=off_vec)
+        m1 = _fit_multinomial_logistic(dm_full.X, y_codes, n_cls, dm_full.col_names_raw, dummy_cls, w=w_vec, offset=off_vec)
     else:
         X0_noint = dm_null.X[:, 1:] if dm_null.has_intercept else dm_null.X
         X1_noint = dm_full.X[:, 1:] if dm_full.has_intercept else dm_full.X
@@ -1350,7 +1351,6 @@ def _glm_fit_step(
         "link": "logit",
         "uses_f": False,
         "dm_full": dm_full,
-        "names": m1["names"],
         "beta": m1["beta"],
         "se": m1["se"],
         "stat": m1["stat"],
@@ -1420,23 +1420,18 @@ def _parse_contrast_coeff(val: Any) -> float | None:
 
 
 @jasp.step(cache="auto")
-def _glm_emm_step(
+def _glm_emm_grid_step(
     fit_res: dict[str, Any],
     df_sub: pl.DataFrame,
     emm_vars: list[str],
     covs: list[str],
     facs: list[str],
-    disp_map: dict[str, str],
     factor_levels: dict[str, list[str]],
     terms: list[list[str]],
     intercept: bool,
     sd_mult: float,
-    ci_width: float,
-    on_response: bool,
-    comp_null: float,
-    p_adj: str,
-    contrasts_opt: list[Any],
 ) -> dict[str, Any] | None:
+    """Compute core EMM reference grid & link-scale covariance (decoupled from UI/CI/scale/contrasts)."""
     if fit_res["kind"] != "glm":
         return None
     mf = fit_res["m_full"]
@@ -1445,9 +1440,9 @@ def _glm_emm_step(
         return None
     beta_a = mf["beta"][keep_idx]
     vcov_a = mf["vcov"][np.ix_(keep_idx, keep_idx)]
-    est_disp = mf["est_disp"]
-    df_r = max(fit_res["full_df"], 1)
-    link = fit_res["link"]
+    est_disp = bool(mf["est_disp"])
+    df_r = max(int(fit_res["full_df"]), 1)
+    link = str(fit_res["link"])
 
     grid_levels: dict[str, list[Any]] = {}
     cov_means: dict[str, float] = {}
@@ -1475,20 +1470,15 @@ def _glm_emm_step(
 
     emm_combos = list(itertools.product(*emm_grid_axes))
     non_fac_combos = list(itertools.product(*(factor_levels[f] for f in non_emm_facs))) if non_emm_facs else [()]
-
-    z_crit = (
-        float(stats.t.ppf(0.5 + 0.5 * ci_width, df=df_r))
-        if est_disp
-        else float(stats.norm.ppf(0.5 + 0.5 * ci_width))
-    )
     mean_off = float(np.mean(fit_res["off_vec"])) if len(fit_res["off_vec"]) > 0 else 0.0
 
-    rows_emm: list[dict[str, Any]] = []
     L_rows: list[np.ndarray] = []
     eta_list: list[float] = []
+    se_link_list: list[float] = []
     mu_list: list[float] = []
     dmu_list: list[float] = []
     labels_combo: list[str] = []
+    combos_vals: list[list[Any]] = []
 
     for ec in emm_combos:
         ref_rows: list[dict[str, Any]] = []
@@ -1504,7 +1494,7 @@ def _glm_emm_step(
             ref_df,
             terms,
             facs,
-            disp_map,
+            disp_map=None,
             intercept=intercept,
             factor_levels_override=factor_levels,
         )
@@ -1515,9 +1505,62 @@ def _glm_emm_step(
         mu = float(_link_inv(link, np.array([eta]))[0])
         dmu_signed = float(_dmu_deta(link, np.array([eta]), np.array([mu]))[0])
         eta_list.append(eta)
+        se_link_list.append(se_link)
         mu_list.append(mu)
         dmu_list.append(dmu_signed)
+        lbl_parts = [format_level_value(val) if isinstance(val, str) else f"{float(val):.3f}" for val in ec]
+        labels_combo.append(", ".join(lbl_parts))
+        combos_vals.append([format_level_value(val) if v in facs else float(val) for v, val in zip(emm_vars, ec)])
 
+    L_mat = np.vstack(L_rows)
+    V_link = L_mat @ vcov_a @ L_mat.T
+    return {
+        "emm_vars": emm_vars,
+        "est_disp": est_disp,
+        "df_r": df_r,
+        "link": link,
+        "labels_combo": labels_combo,
+        "combos_vals": combos_vals,
+        "V_link": V_link,
+        "eta_vec": np.asarray(eta_list, dtype=np.float64),
+        "se_link_vec": np.asarray(se_link_list, dtype=np.float64),
+        "mu_vec": np.asarray(mu_list, dtype=np.float64),
+        "dmu_vec": np.asarray(dmu_list, dtype=np.float64),
+    }
+
+
+def _format_glm_emm_and_contrasts(
+    grid: dict[str, Any],
+    ci_width: float,
+    on_response: bool,
+    comp_null: float,
+    p_adj: str,
+    contrasts_opt: list[Any],
+) -> dict[str, Any]:
+    """Cheap post-processing of cached EMM grid for CI width, scale, null comparison, p-adjustment, and contrasts."""
+    est_disp = bool(grid["est_disp"])
+    df_r = int(grid["df_r"])
+    link = str(grid["link"])
+    eta_vec: np.ndarray = grid["eta_vec"]
+    se_link_vec: np.ndarray = grid["se_link_vec"]
+    mu_vec: np.ndarray = grid["mu_vec"]
+    dmu_vec: np.ndarray = grid["dmu_vec"]
+    V_link: np.ndarray = grid["V_link"]
+    labels_combo: list[str] = grid["labels_combo"]
+    combos_vals: list[list[Any]] = grid["combos_vals"]
+
+    z_crit = (
+        float(stats.t.ppf(0.5 + 0.5 * ci_width, df=df_r))
+        if est_disp
+        else float(stats.norm.ppf(0.5 + 0.5 * ci_width))
+    )
+
+    rows_emm: list[dict[str, Any]] = []
+    for k in range(len(combos_vals)):
+        eta = float(eta_vec[k])
+        se_link = float(se_link_vec[k])
+        mu = float(mu_vec[k])
+        dmu_signed = float(dmu_vec[k])
         if on_response:
             se_out = abs(dmu_signed) * se_link
             lo_out = float(_link_inv(link, np.array([eta - z_crit * se_link]))[0])
@@ -1538,11 +1581,9 @@ def _glm_emm_step(
             if (est_disp and math.isfinite(stat_v))
             else (float(2.0 * stats.norm.sf(abs(stat_v))) if math.isfinite(stat_v) else float("nan"))
         )
-        lbl_parts = [format_level_value(val) if isinstance(val, str) else f"{float(val):.3f}" for val in ec]
-        labels_combo.append(", ".join(lbl_parts))
         rows_emm.append(
             {
-                "vals": [format_level_value(val) if v in facs else float(val) for v, val in zip(emm_vars, ec)],
+                "vals": combos_vals[k],
                 "estimate": est_out,
                 "se": se_out,
                 "lowerCI": lo_out,
@@ -1557,13 +1598,9 @@ def _glm_emm_step(
     for r, ap in zip(rows_emm, adj_ps):
         r["p"] = float(ap)
 
-    # Contrasts: custom matrix from opts.contrasts (or pairwise fallback when none provided)
     k_emm = len(rows_emm)
-    L_mat = np.vstack(L_rows)
-    V_link = L_mat @ vcov_a @ L_mat.T
-    d_vec = np.asarray(dmu_list, dtype=np.float64)
-    V_resp = (d_vec[:, None] * V_link) * d_vec[None, :]
-    est_vec = np.asarray(mu_list if on_response else eta_list, dtype=np.float64)
+    V_resp = (dmu_vec[:, None] * V_link) * dmu_vec[None, :]
+    est_vec = mu_vec if on_response else eta_vec
     V_use = V_resp if on_response else V_link
 
     custom_vecs: list[tuple[str, np.ndarray]] = []
@@ -1660,7 +1697,7 @@ def _glm_emm_step(
                 }
             )
 
-    return {"emm_vars": emm_vars, "est_disp": est_disp, "rows": rows_emm, "contrasts": pw_rows}
+    return {"emm_vars": grid["emm_vars"], "est_disp": est_disp, "rows": rows_emm, "contrasts": pw_rows}
 
 
 def _ordered_dep_levels_and_codes(series: pl.Series) -> tuple[list[str], np.ndarray]:
@@ -1766,16 +1803,15 @@ def GeneralizedLinearModel(data: jasp.Dataset, opts: GeneralizedLinearModelOptio
         lvls, _ = factor_levels_and_codes(df_sub.get_column(fc))
         factor_levels[fc] = lvls
 
-    fit_res = _glm_fit_step(
+    fit_res_raw = _glm_fit_step(
         df_sub=df_sub,
         dep=dep,
         y_num=y_num,
         y_codes=y_codes,
-        dep_levels=dep_levels,
+        n_classes=len(dep_levels),
         w_col=w_col,
         off_col=off_col,
         factor_cols=facs,
-        disp_map=disp_map,
         factor_levels=factor_levels,
         terms=terms,
         nuisance=nuisance,
@@ -1784,6 +1820,28 @@ def GeneralizedLinearModel(data: jasp.Dataset, opts: GeneralizedLinearModelOptio
         other_model=opts.otherGlmModel,
         intercept=opts.interceptTerm,
     )
+
+    # Decode display labels at report time without mutating cached step output
+    raw_dm_full: DesignMatrix = fit_res_raw["dm_full"]
+    disp_dm_full = resolve_dm_labels(raw_dm_full, disp_map)
+    fit_res = dict(fit_res_raw)
+    fit_res["dm_full"] = disp_dm_full
+    if fit_res_raw.get("vifs") is not None:
+        fit_res["vifs"] = remap_term_dict(fit_res_raw["vifs"], raw_dm_full.term_labels, disp_dm_full.term_labels)
+    if fit_res_raw["kind"] == "firthLogistic":
+        fit_res["names"] = disp_dm_full.col_names_raw
+    elif fit_res_raw["kind"] == "multinomialLogistic":
+        km1 = len(dep_levels) - 1
+        ref_idx = len(dep_levels) - 1
+        fit_res["names"] = [
+            f"{nm}:{dep_levels[c]} vs {dep_levels[ref_idx]}" if c < len(dep_levels) else f"{nm}:{c + 1}"
+            for nm in disp_dm_full.col_names_raw
+            for c in range(km1)
+        ]
+    elif fit_res_raw["kind"] == "ordinalLogistic":
+        km1 = len(dep_levels) - 1
+        pred_names = disp_dm_full.col_names_raw[1:] if disp_dm_full.has_intercept else disp_dm_full.col_names_raw
+        fit_res["names"] = [f"(Intercept) * {c + 1}" for c in range(km1)] + list(pred_names)
 
     dep_disp = disp_map[dep]
 
@@ -1853,7 +1911,7 @@ def GeneralizedLinearModel(data: jasp.Dataset, opts: GeneralizedLinearModelOptio
 
     # 3. Parameter Estimates Table
     if opts.coefficientEstimate:
-        ci_res = _glm_ci_step(fit_res=fit_res, ci_level=opts.coefficientCiLevel) if opts.coefficientCi else None
+        ci_res = _glm_ci_step(fit_res=fit_res_raw, ci_level=opts.coefficientCiLevel) if opts.coefficientCi else None
         ci_pct = f"{opts.coefficientCiLevel * 100:g}"
         ci_over = f"{ci_pct}% CI"
         if fit_res["kind"] == "firthLogistic":
@@ -1959,22 +2017,28 @@ def GeneralizedLinearModel(data: jasp.Dataset, opts: GeneralizedLinearModelOptio
     # 5. Estimated Marginal Means & Contrasts
     emm_vars = [v for v in dict.fromkeys(opts.marginalMeansVars) if v in used_vars and v != dep]
     if emm_vars and fit_res["kind"] == "glm":
-        em_res = _glm_emm_step(
-            fit_res=fit_res,
+        em_grid = _glm_emm_grid_step(
+            fit_res=fit_res_raw,
             df_sub=df_sub,
             emm_vars=emm_vars,
             covs=covs,
             facs=facs,
-            disp_map=disp_map,
             factor_levels=factor_levels,
             terms=terms,
             intercept=opts.interceptTerm,
             sd_mult=opts.marginalMeansSd,
-            ci_width=opts.marginalMeansCiWidth,
-            on_response=opts.marginalMeansResponse,
-            comp_null=opts.marginalMeansComparisonWith,
-            p_adj=opts.marginalMeansPAdjustment,
-            contrasts_opt=opts.contrasts,
+        )
+        em_res = (
+            _format_glm_emm_and_contrasts(
+                em_grid,
+                ci_width=opts.marginalMeansCiWidth,
+                on_response=opts.marginalMeansResponse,
+                comp_null=opts.marginalMeansComparisonWith,
+                p_adj=opts.marginalMeansPAdjustment,
+                contrasts_opt=opts.contrasts,
+            )
+            if em_grid is not None
+            else None
         )
         if em_res is not None:
             ci_pct = f"{opts.marginalMeansCiWidth * 100:g}"

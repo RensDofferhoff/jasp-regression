@@ -312,16 +312,104 @@ class DesignMatrix:
     has_intercept: bool
 
 
+def _build_dm_labels(
+    terms: Sequence[Sequence[str]],
+    fac_set: set[str],
+    factor_levels: dict[str, list[str]],
+    intercept: bool,
+    disp_map: dict[str, str] | None,
+) -> tuple[list[str], list[str], list[str]]:
+    def _lbl(var: str) -> str:
+        if disp_map is None:
+            return var
+        return disp_map.get(var, jg.decode_label(var))
+
+    names_paren: list[str] = []
+    names_raw: list[str] = []
+    term_labels: list[str] = []
+    if intercept:
+        names_paren.append("(Intercept)")
+        names_raw.append("(Intercept)")
+
+    full_level_mode_used = False
+    for raw_term in terms:
+        t = list(raw_term)
+        if len(t) == 2 and t[0] == t[1]:
+            term_labels.append(f"{_lbl(t[0])}\u00b2")
+        else:
+            term_labels.append(" * ".join(_lbl(v) for v in t))
+
+        if len(t) == 2 and t[0] == t[1] and t[0] not in fac_set:
+            d = _lbl(t[0])
+            names_paren.append(f"{d}\u00b2")
+            names_raw.append(f"{d}\u00b2")
+            continue
+
+        comp_labels: list[list[tuple[str, str]]] = []
+        for v in t:
+            use_full = (not intercept) and (not full_level_mode_used) and (v in fac_set) and len(t) == 1
+            if use_full:
+                full_level_mode_used = True
+            d = _lbl(v)
+            if v in fac_set:
+                lvls = factor_levels[v]
+                start = 0 if use_full else 1
+                comp_labels.append([(f"{d} ({lvls[k]})", f"{d}{lvls[k]}") for k in range(start, len(lvls))])
+            else:
+                comp_labels.append([(d, d)])
+
+        for combo in itertools.product(*comp_labels):
+            names_paren.append(" * ".join(p_lbl for p_lbl, _ in combo))
+            names_raw.append(" * ".join(r_lbl for _, r_lbl in combo))
+
+    return names_paren, names_raw, term_labels
+
+
+def resolve_dm_labels(dm: DesignMatrix, disp_map: dict[str, str]) -> DesignMatrix:
+    """Return a shallow copy of `dm` with D11-decoded display labels from `disp_map`."""
+    names_paren, names_raw, term_labels = _build_dm_labels(
+        dm.term_vars,
+        set(dm.factor_levels.keys()),
+        dm.factor_levels,
+        dm.has_intercept,
+        disp_map,
+    )
+    return DesignMatrix(
+        X=dm.X,
+        col_names_paren=names_paren,
+        col_names_raw=names_raw,
+        assign=dm.assign,
+        term_labels=term_labels,
+        term_vars=dm.term_vars,
+        is_numeric_col=dm.is_numeric_col,
+        single_cov_name=dm.single_cov_name,
+        factor_levels=dm.factor_levels,
+        has_intercept=dm.has_intercept,
+    )
+
+
+def remap_term_dict(
+    data_map: dict[str, float] | None,
+    raw_term_labels: Sequence[str],
+    disp_term_labels: Sequence[str],
+) -> dict[str, float] | None:
+    """Remap raw-token term dict keys (e.g. VIFs, drop1 SS) to display labels without mutating input."""
+    if data_map is None:
+        return None
+    lmap = dict(zip(raw_term_labels, disp_term_labels))
+    return {lmap.get(k, k): v for k, v in data_map.items()}
+
+
 def build_design_matrix(
     df: pl.DataFrame,
     terms: Sequence[Sequence[str]],
     factor_cols: Sequence[str],
-    disp_map: dict[str, str],
+    disp_map: dict[str, str] | None = None,
     *,
     intercept: bool = True,
     factor_levels_override: dict[str, list[str]] | None = None,
 ) -> DesignMatrix:
-    """Construct R-style treatment-coded design matrix with D11-safe display labels."""
+    """Construct R-style treatment-coded design matrix with optional D11-safe display labels."""
     n = df.height
     fac_set = set(factor_cols)
     factor_levels: dict[str, list[str]] = {}
@@ -343,61 +431,43 @@ def build_design_matrix(
             num_arrays[col] = np.asarray(df.get_column(col).cast(pl.Float64).to_numpy(), dtype=np.float64)
 
     cols_data: list[np.ndarray] = []
-    names_paren: list[str] = []
-    names_raw: list[str] = []
     assign: list[int] = []
     is_num_col: list[bool] = []
     single_cov: list[str | None] = []
 
     if intercept:
         cols_data.append(np.ones(n, dtype=np.float64))
-        names_paren.append("(Intercept)")
-        names_raw.append("(Intercept)")
         assign.append(0)
         is_num_col.append(False)
         single_cov.append(None)
 
-    term_labels: list[str] = []
     term_vars_list: list[list[str]] = []
 
-    def _var_basis(var: str, full_levels: bool) -> list[tuple[np.ndarray, str, str, bool, str | None]]:
-        d = disp_map.get(var, jg.decode_label(var))
+    def _var_basis(var: str, full_levels: bool) -> list[tuple[np.ndarray, bool, str | None]]:
         if var in fac_set:
             lvls = factor_levels[var]
             codes = factor_codes[var]
             start = 0 if full_levels else 1
-            out: list[tuple[np.ndarray, str, str, bool, str | None]] = []
-            for k in range(start, len(lvls)):
-                lv = lvls[k]
-                ind = (codes == k).astype(np.float64)
-                out.append((ind, f"{d} ({lv})", f"{d}{lv}", False, None))
-            return out
-        arr = num_arrays[var]
-        return [(arr, d, d, True, var)]
+            return [((codes == k).astype(np.float64), False, None) for k in range(start, len(lvls))]
+        return [(num_arrays[var], True, var)]
 
     # Track whether a factor has already appeared as a main effect in no-intercept models
     full_level_mode_used = False
     for t_idx, raw_term in enumerate(terms, start=1):
         t = list(raw_term)
         term_vars_list.append(t)
-        term_labels.append(format_term_display(t, disp_map, sep=" * "))
 
         # Quadratic term [v, v]
         if len(t) == 2 and t[0] == t[1] and t[0] not in fac_set:
-            v = t[0]
-            d = disp_map.get(v, jg.decode_label(v))
-            arr = num_arrays[v] ** 2
-            cols_data.append(arr)
-            names_paren.append(f"{d}\u00b2")
-            names_raw.append(f"{d}\u00b2")
+            cols_data.append(num_arrays[t[0]] ** 2)
             assign.append(t_idx)
             is_num_col.append(False)
             single_cov.append(None)
             continue
 
         # Product of component bases
-        comp_bases: list[list[tuple[np.ndarray, str, str, bool, str | None]]] = []
-        for idx_c, v in enumerate(t):
+        comp_bases: list[list[tuple[np.ndarray, bool, str | None]]] = []
+        for v in t:
             use_full = (not intercept) and (not full_level_mode_used) and (v in fac_set) and len(t) == 1
             if use_full:
                 full_level_mode_used = True
@@ -405,17 +475,11 @@ def build_design_matrix(
 
         for combo in itertools.product(*comp_bases):
             vec = np.ones(n, dtype=np.float64)
-            p_lbls: list[str] = []
-            r_lbls: list[str] = []
-            for arr, plbl, rlbl, _, _ in combo:
+            for arr, _, _ in combo:
                 vec = vec * arr
-                p_lbls.append(plbl)
-                r_lbls.append(rlbl)
-            is_single_num = len(combo) == 1 and combo[0][3]
-            cov_orig = combo[0][4] if is_single_num else None
+            is_single_num = len(combo) == 1 and combo[0][1]
+            cov_orig = combo[0][2] if is_single_num else None
             cols_data.append(vec)
-            names_paren.append(" * ".join(p_lbls))
-            names_raw.append(" * ".join(r_lbls))
             assign.append(t_idx)
             is_num_col.append(is_single_num)
             single_cov.append(cov_orig)
@@ -424,6 +488,14 @@ def build_design_matrix(
         X = np.column_stack(cols_data)
     else:
         X = np.empty((n, 0), dtype=np.float64)
+
+    names_paren, names_raw, term_labels = _build_dm_labels(
+        term_vars_list,
+        fac_set,
+        factor_levels,
+        intercept,
+        disp_map,
+    )
 
     return DesignMatrix(
         X=X,

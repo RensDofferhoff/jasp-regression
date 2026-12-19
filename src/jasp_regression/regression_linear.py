@@ -36,6 +36,8 @@ from ._common import (
     parse_reg_blocks,
     plot_multi_interval,
     plot_optimizer_curve,
+    remap_term_dict,
+    resolve_dm_labels,
     scatter_with_fit,
     vif_from_vcov,
     vovk_sellke_mpr,
@@ -400,7 +402,6 @@ def _fit_terms(
     w: np.ndarray | None,
     terms: Sequence[Sequence[str]],
     factor_cols: Sequence[str],
-    disp_map: dict[str, str],
     factor_levels: dict[str, list[str]],
     intercept: bool,
     *,
@@ -410,7 +411,7 @@ def _fit_terms(
         df,
         terms,
         factor_cols,
-        disp_map,
+        disp_map=None,
         intercept=intercept,
         factor_levels_override=factor_levels,
     )
@@ -426,7 +427,6 @@ def _step_lm_models(
     cand_terms: list[list[str]],
     nuis_terms: list[list[str]],
     factor_cols: Sequence[str],
-    disp_map: dict[str, str],
     factor_levels: dict[str, list[str]],
     intercept: bool,
     method: str,
@@ -473,7 +473,7 @@ def _step_lm_models(
     seq: list[dict[str, Any]] = []
     if method == "backward":
         active = [True] * len(pool_terms)
-        cur = _fit_terms(df, y, w, [*nuis_terms, *pool_terms], factor_cols, disp_map, factor_levels, intercept, compute_full_diagnostics=False)
+        cur = _fit_terms(df, y, w, [*nuis_terms, *pool_terms], factor_cols, factor_levels, intercept, compute_full_diagnostics=False)
         seq.append(cur)
         while True:
             jasp.check_cancelled()
@@ -485,7 +485,7 @@ def _step_lm_models(
             worst_val = -math.inf if crit_type == "pValue" else math.inf
             for idx in cand_drop_idx:
                 rem_terms = [*nuis_terms, *[pool_terms[i] for i in act_idx if i != idx]]
-                sub_m = _fit_terms(df, y, w, rem_terms, factor_cols, disp_map, factor_levels, intercept, compute_full_diagnostics=False)
+                sub_m = _fit_terms(df, y, w, rem_terms, factor_cols, factor_levels, intercept, compute_full_diagnostics=False)
                 fval, pval = _f_test_change(sub_m, cur)
                 if not math.isfinite(pval):
                     if cur["df_resid"] - sub_m["df_resid"] == 0:
@@ -502,11 +502,11 @@ def _step_lm_models(
                 break
             active[best_drop] = False
             next_terms = [*nuis_terms, *[pool_terms[i] for i, a in enumerate(active) if a]]
-            cur = _fit_terms(df, y, w, next_terms, factor_cols, disp_map, factor_levels, intercept, compute_full_diagnostics=False)
+            cur = _fit_terms(df, y, w, next_terms, factor_cols, factor_levels, intercept, compute_full_diagnostics=False)
             seq.append(cur)
     else:
         active = [False] * len(pool_terms)
-        cur = _fit_terms(df, y, w, nuis_terms, factor_cols, disp_map, factor_levels, intercept, compute_full_diagnostics=False)
+        cur = _fit_terms(df, y, w, nuis_terms, factor_cols, factor_levels, intercept, compute_full_diagnostics=False)
         seq.append(cur)
         while True:
             jasp.check_cancelled()
@@ -523,7 +523,6 @@ def _step_lm_models(
                     w,
                     [*nuis_terms, *[pool_terms[i] for i, a in enumerate(active) if a], pool_terms[idx]],
                     factor_cols,
-                    disp_map,
                     factor_levels,
                     intercept,
                     compute_full_diagnostics=False,
@@ -541,7 +540,7 @@ def _step_lm_models(
                 break
             active[best_add] = True
             next_terms = [*nuis_terms, *[pool_terms[i] for i, a in enumerate(active) if a]]
-            cur = _fit_terms(df, y, w, next_terms, factor_cols, disp_map, factor_levels, intercept, compute_full_diagnostics=False)
+            cur = _fit_terms(df, y, w, next_terms, factor_cols, factor_levels, intercept, compute_full_diagnostics=False)
             seq.append(cur)
 
             if method == "stepwise":
@@ -555,7 +554,7 @@ def _step_lm_models(
                     worst_val = -math.inf if crit_type == "pValue" else math.inf
                     for idx in cand_drop_idx:
                         sub_terms = [*nuis_terms, *[pool_terms[i] for i in act_idx if i != idx]]
-                        sub_m = _fit_terms(df, y, w, sub_terms, factor_cols, disp_map, factor_levels, intercept, compute_full_diagnostics=False)
+                        sub_m = _fit_terms(df, y, w, sub_terms, factor_cols, factor_levels, intercept, compute_full_diagnostics=False)
                         fval, pval = _f_test_change(sub_m, cur)
                         if not math.isfinite(pval):
                             if cur["df_resid"] - sub_m["df_resid"] == 0:
@@ -572,12 +571,12 @@ def _step_lm_models(
                         break
                     active[best_drop] = False
                     next_terms = [*nuis_terms, *[pool_terms[i] for i, a in enumerate(active) if a]]
-                    cur = _fit_terms(df, y, w, next_terms, factor_cols, disp_map, factor_levels, intercept, compute_full_diagnostics=False)
+                    cur = _fit_terms(df, y, w, next_terms, factor_cols, factor_levels, intercept, compute_full_diagnostics=False)
                     seq.append(cur)
 
     # Recompute full diagnostics for all selected models in sequence
     return [
-        _fit_terms(df, y, w, m["terms"], factor_cols, disp_map, factor_levels, intercept, compute_full_diagnostics=True)
+        _fit_terms(df, y, w, m["terms"], factor_cols, factor_levels, intercept, compute_full_diagnostics=True)
         for m in seq
     ]
 
@@ -588,7 +587,6 @@ def _lm_fit_step(
     dep: str,
     w_col: str,
     factor_cols: list[str],
-    disp_map: dict[str, str],
     factor_levels: dict[str, list[str]],
     blocks: list[list[list[str]]],
     intercept: bool,
@@ -611,7 +609,7 @@ def _lm_fit_step(
         for blk in blocks:
             jasp.check_cancelled()
             out.append(
-                _fit_terms(df_sub, y, w, blk, factor_cols, disp_map, factor_levels, intercept, compute_full_diagnostics=True)
+                _fit_terms(df_sub, y, w, blk, factor_cols, factor_levels, intercept, compute_full_diagnostics=True)
             )
         return out
 
@@ -624,7 +622,6 @@ def _lm_fit_step(
         cand_terms,
         nuis_terms,
         factor_cols,
-        disp_map,
         factor_levels,
         intercept,
         method,
@@ -636,86 +633,69 @@ def _lm_fit_step(
     )
 
 
-@jasp.step(cache="auto")
-def _lm_boot_step(
-    df_sub: pl.DataFrame,
+@jasp.step(cache="always")
+def _lm_boot_block_step(
+    df_block: pl.DataFrame,
     dep: str,
     w_col: str,
     factor_cols: list[str],
-    disp_map: dict[str, str],
     factor_levels: dict[str, list[str]],
-    blocks_terms: list[list[list[str]]],
+    terms: list[list[str]],
     intercept: bool,
     R_boot: int,
-    ci_level: float,
-) -> list[dict[str, Any]]:
-    n = df_sub.height
-    y_full = np.asarray(df_sub.get_column(dep).cast(pl.Float64).to_numpy(), dtype=np.float64)
+    seed: int = 1,
+) -> dict[str, Any]:
+    """Seeded raw bootstrap replicates + jackknife for a single regression block (decoupled from CI level)."""
+    jasp.check_cancelled()
+    n = df_block.height
+    y_full = np.asarray(df_block.get_column(dep).cast(pl.Float64).to_numpy(), dtype=np.float64)
     w_full = (
-        np.asarray(df_sub.get_column(w_col).cast(pl.Float64).to_numpy(), dtype=np.float64)
+        np.asarray(df_block.get_column(w_col).cast(pl.Float64).to_numpy(), dtype=np.float64)
         if w_col
         else np.ones(n, dtype=np.float64)
     )
-    rng = np.random.default_rng(1)
-    out: list[dict[str, Any]] = []
+    dm = build_design_matrix(
+        df_block,
+        terms,
+        factor_cols,
+        disp_map=None,
+        intercept=intercept,
+        factor_levels_override=factor_levels,
+    )
+    X = dm.X
+    p = X.shape[1]
+    if p == 0:
+        return {"t0": np.empty(0), "boot_mat": np.empty((0, 0)), "jack_mat": None}
 
-    for terms in blocks_terms:
-        jasp.check_cancelled()
-        dm = build_design_matrix(
-            df_sub,
-            terms,
-            factor_cols,
-            disp_map,
-            intercept=intercept,
-            factor_levels_override=factor_levels,
-        )
-        X = dm.X
-        p = X.shape[1]
-        if p == 0:
-            out.append({"se": np.empty(0), "lo": np.empty(0), "hi": np.empty(0)})
-            continue
+    sq_w0 = np.sqrt(w_full)
+    t0, *_ = np.linalg.lstsq(X * sq_w0[:, None], y_full * sq_w0, rcond=None)
 
-        # Original estimate
-        sq_w0 = np.sqrt(w_full)
-        t0, *_ = np.linalg.lstsq(X * sq_w0[:, None], y_full * sq_w0, rcond=None)
-
-        boot_mat = np.full((R_boot, p), float("nan"), dtype=np.float64)
-        for b in range(R_boot):
-            if b % 100 == 0:
-                jasp.check_cancelled()
-            idx = rng.integers(0, n, size=n)
-            sq_wb = np.sqrt(w_full[idx])
-            try:
-                beta_b, *_ = np.linalg.lstsq(X[idx, :] * sq_wb[:, None], y_full[idx] * sq_wb, rcond=None)
-                boot_mat[b, :] = beta_b
-            except np.linalg.LinAlgError:
-                pass
-
-        # Leave-one-out jackknife via exact weighted Sherman-Morrison update (works for any n)
-        Xw0 = X * sq_w0[:, None]
+    rng = np.random.default_rng(int(seed))
+    boot_mat = np.full((R_boot, p), float("nan"), dtype=np.float64)
+    for b in range(R_boot):
+        if b % 100 == 0:
+            jasp.check_cancelled()
+        idx = rng.integers(0, n, size=n)
+        sq_wb = np.sqrt(w_full[idx])
         try:
-            A_inv = np.linalg.pinv(Xw0.T @ Xw0)
-            X_Ainv = X @ A_inv
-            h_vec = w_full * np.sum(X_Ainv * X, axis=1)
-            r_vec = y_full - X @ t0
-            denom = np.where(np.abs(1.0 - h_vec) > 1e-12, 1.0 - h_vec, float("nan"))
-            jack_mat: np.ndarray | None = t0[None, :] - ((w_full * r_vec) / denom)[:, None] * X_Ainv
-        except Exception:
-            jack_mat = None
+            beta_b, *_ = np.linalg.lstsq(X[idx, :] * sq_wb[:, None], y_full[idx] * sq_wb, rcond=None)
+            boot_mat[b, :] = beta_b
+        except np.linalg.LinAlgError:
+            pass
 
-        est_med = np.nanmedian(boot_mat, axis=0)
-        bias_b = np.nanmean(boot_mat, axis=0) - t0
-        se_b = np.nanstd(boot_mat, axis=0, ddof=1)
-        lo_b = np.empty(p, dtype=np.float64)
-        hi_b = np.empty(p, dtype=np.float64)
-        pval_b = np.empty(p, dtype=np.float64)
-        for k in range(p):
-            jv = jack_mat[:, k] if jack_mat is not None else None
-            lo_b[k], hi_b[k] = bca_bootstrap_ci(boot_mat[:, k], float(t0[k]), jv, ci_level)
-            pval_b[k] = bca_bootstrap_pval(boot_mat[:, k], float(t0[k]), jv, 0.0)
-        out.append({"est": est_med, "bias": bias_b, "se": se_b, "p": pval_b, "lo": lo_b, "hi": hi_b})
+    # Leave-one-out jackknife via exact weighted Sherman-Morrison update (works for any n)
+    Xw0 = X * sq_w0[:, None]
+    try:
+        A_inv = np.linalg.pinv(Xw0.T @ Xw0)
+        X_Ainv = X @ A_inv
+        h_vec = w_full * np.sum(X_Ainv * X, axis=1)
+        r_vec = y_full - X @ t0
+        denom = np.where(np.abs(1.0 - h_vec) > 1e-12, 1.0 - h_vec, float("nan"))
+        jack_mat: np.ndarray | None = t0[None, :] - ((w_full * r_vec) / denom)[:, None] * X_Ainv
+    except Exception:
+        jack_mat = None
 
-    return out
+    return {"t0": t0, "boot_mat": boot_mat, "jack_mat": jack_mat}
 
 
 def _default_group_labels(method: str, n_bins: int) -> list[str]:
@@ -842,12 +822,11 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
         lvls, _ = factor_levels_and_codes(df_sub.get_column(fc))
         factor_levels[fc] = lvls
 
-    fitted_models = _lm_fit_step(
+    fitted_models_raw = _lm_fit_step(
         df_sub=df_sub,
         dep=dep,
         w_col=w_col,
         factor_cols=facs,
-        disp_map=disp_map,
         factor_levels=factor_levels,
         blocks=blocks,
         intercept=opts.interceptTerm,
@@ -858,6 +837,19 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
         f_entry=opts.steppingMethodCriteriaFEntry,
         f_rem=opts.steppingMethodCriteriaFRemoval,
     )
+
+    # Decode display labels at report time without mutating cached step outputs
+    fitted_models: list[dict[str, Any]] = []
+    for mi_raw in fitted_models_raw:
+        raw_dm: DesignMatrix = mi_raw["dm"]
+        disp_dm = resolve_dm_labels(raw_dm, disp_map)
+        mi_dec = dict(mi_raw)
+        mi_dec["dm"] = disp_dm
+        if "vifs" in mi_raw:
+            mi_dec["vifs"] = remap_term_dict(mi_raw["vifs"], raw_dm.term_labels, disp_dm.term_labels)
+        if "drop1_ss" in mi_raw:
+            mi_dec["drop1_ss"] = remap_term_dict(mi_raw["drop1_ss"], raw_dm.term_labels, disp_dm.term_labels)
+        fitted_models.append(mi_dec)
 
     n_mod = len(fitted_models)
     mod_lbls = [model_subscript_label(i + 1, True) for i in range(n_mod)]
@@ -1101,18 +1093,44 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
         report.table("coeffTable", "Coefficients", columns=coef_cols, rows=coef_rows)
 
         if opts.coefficientBootstrap:
-            boot_res = _lm_boot_step(
-                df_sub=df_sub,
-                dep=dep,
-                w_col=w_col,
-                factor_cols=facs,
-                disp_map=disp_map,
-                factor_levels=factor_levels,
-                blocks_terms=[m["terms"] for m in fitted_models],
-                intercept=opts.interceptTerm,
-                R_boot=opts.coefficientBootstrapSamples,
-                ci_level=opts.coefficientCiLevel,
-            )
+            # Loop per block outside @jasp.step; compute BCa CIs/p-values outside so ciLevel changes hit cache
+            boot_res: list[dict[str, Any]] = []
+            fac_set_all = set(facs)
+            for mi in fitted_models:
+                b_terms = mi["terms"]
+                b_vars = sorted({v for t in b_terms for v in t})
+                b_cols_keep = list(dict.fromkeys(c for c in (dep, w_col, *b_vars) if c))
+                b_facs = [f for f in facs if f in b_vars]
+                b_lvls = {f: factor_levels[f] for f in b_facs if f in fac_set_all}
+                raw_b = _lm_boot_block_step(
+                    df_block=df_sub.select(b_cols_keep),
+                    dep=dep,
+                    w_col=w_col,
+                    factor_cols=b_facs,
+                    factor_levels=b_lvls,
+                    terms=b_terms,
+                    intercept=opts.interceptTerm,
+                    R_boot=opts.coefficientBootstrapSamples,
+                    seed=1,
+                )
+                t0 = raw_b["t0"]
+                boot_mat = raw_b["boot_mat"]
+                jack_mat = raw_b["jack_mat"]
+                p_b = len(t0)
+                if p_b == 0:
+                    boot_res.append({"est": np.empty(0), "bias": np.empty(0), "se": np.empty(0), "p": np.empty(0), "lo": np.empty(0), "hi": np.empty(0)})
+                else:
+                    est_med = np.nanmedian(boot_mat, axis=0)
+                    bias_b = np.nanmean(boot_mat, axis=0) - t0
+                    se_b = np.nanstd(boot_mat, axis=0, ddof=1)
+                    lo_b = np.empty(p_b, dtype=np.float64)
+                    hi_b = np.empty(p_b, dtype=np.float64)
+                    pval_b = np.empty(p_b, dtype=np.float64)
+                    for k in range(p_b):
+                        jv = jack_mat[:, k] if jack_mat is not None else None
+                        lo_b[k], hi_b[k] = bca_bootstrap_ci(boot_mat[:, k], float(t0[k]), jv, opts.coefficientCiLevel)
+                        pval_b[k] = bca_bootstrap_pval(boot_mat[:, k], float(t0[k]), jv, 0.0)
+                    boot_res.append({"est": est_med, "bias": bias_b, "se": se_b, "p": pval_b, "lo": lo_b, "hi": hi_b})
             b_cols: list[dict[str, Any]] = [
                 {"key": "model", "label": "Model", "type": "string"},
                 {"key": "name", "label": "", "type": "string"},

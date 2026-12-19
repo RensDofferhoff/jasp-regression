@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import secrets
 from typing import Any, Literal
 
 import numpy as np
@@ -150,8 +151,7 @@ _LM_PRIOR_MAP = {
 }
 
 
-@jasp.step(cache="auto")
-def _bas_lm_step(
+def _bas_lm_impl(
     y: np.ndarray,
     X_full: np.ndarray,
     w_vec: np.ndarray | None,
@@ -160,20 +160,20 @@ def _bas_lm_step(
     groups: list[list[int]],
     parents: list[list[int]],
     prior_coef: str,
-    jzs_r: float,
-    g_prior_type: str,
-    g_prior_g: float,
-    hyper_g_alpha: float,
-    hyper_gl_alpha: float,
-    hyper_gn_alpha: float,
+    jzs_r: float | None,
+    g_prior_type: str | None,
+    g_prior_g: float | None,
+    hyper_g_alpha: float | None,
+    hyper_gl_alpha: float | None,
+    hyper_gn_alpha: float | None,
     m_prior: str,
-    mp_a: float,
-    mp_b: float,
-    mp_prob: float,
-    mp_u: float,
-    mp_lam: float,
-    sampling_method: str,
-    n_samples: int,
+    mp_a: float | None,
+    mp_b: float | None,
+    mp_prob: float | None,
+    mp_u: float | None,
+    mp_lam: float | None,
+    exact_max_p: int,
+    mcmc_iters: int,
     seed_val: int,
 ) -> dict[str, Any]:
     import jaspbayes_rs as jb
@@ -183,12 +183,13 @@ def _bas_lm_step(
     y_list = y.tolist()
     w_list = w_vec.tolist() if w_vec is not None else None
 
-    exact_max_p = 0 if sampling_method == "mcmc" else 16
-    mcmc_iters = max(n_samples, 5000) if sampling_method == "mcmc" else 10000
     mp_rs = _MODEL_PRIOR_MAP.get(m_prior, "beta-binomial")
-    if m_prior == "uniformSize":
-        mp_a = 1.0
-        mp_b = 1.0
+    eff_mp_a = 1.0 if mp_a is None else float(mp_a)
+    eff_mp_b = 1.0 if mp_b is None else float(mp_b)
+    eff_mp_prob = 0.5 if mp_prob is None else float(mp_prob)
+    eff_mp_u = 1.0 if mp_u is None else float(mp_u)
+    eff_mp_lam = 1.0 if mp_lam is None else float(mp_lam)
+    eff_jzs_r = max(0.354 if jzs_r is None else float(jzs_r), 1e-4)
 
     def _call_bas(prior_str: str, alpha_v: float) -> dict[str, Any]:
         return jb.bas_lm(
@@ -196,14 +197,14 @@ def _bas_lm_step(
             x_cols,
             names=pred_names,
             prior=prior_str,
-            rscale=max(jzs_r, 1e-4),
+            rscale=eff_jzs_r,
             alpha=alpha_v,
             model_prior=mp_rs,
-            mp_alpha=mp_a,
-            mp_beta=mp_b,
-            mp_prob=mp_prob,
-            mp_u=mp_u,
-            mp_lambda=mp_lam,
+            mp_alpha=eff_mp_a,
+            mp_beta=eff_mp_b,
+            mp_prob=eff_mp_prob,
+            mp_u=eff_mp_u,
+            mp_lambda=eff_mp_lam,
             include_always=include_always,
             exact_max_p=exact_max_p,
             mcmc_iterations=mcmc_iters,
@@ -228,16 +229,119 @@ def _bas_lm_step(
 
     prior_str = _LM_PRIOR_MAP.get(prior_coef, "jzs")
     if prior_coef == "gPrior":
-        alpha_v = float(n) if g_prior_type == "n" else max(float(g_prior_g), 1e-6)
+        alpha_v = float(n) if g_prior_type == "n" else max(float(1.0 if g_prior_g is None else g_prior_g), 1e-6)
     elif prior_coef == "hyperG":
-        alpha_v = max(float(hyper_g_alpha), 2.0 + 1e-6)
+        alpha_v = max(float(3.0 if hyper_g_alpha is None else hyper_g_alpha), 2.0 + 1e-6)
     elif prior_coef == "hyperGLaplace":
-        alpha_v = max(float(hyper_gl_alpha), 2.0 + 1e-6)
+        alpha_v = max(float(3.0 if hyper_gl_alpha is None else hyper_gl_alpha), 2.0 + 1e-6)
     elif prior_coef == "hyperGN":
-        alpha_v = max(float(hyper_gn_alpha), 2.0 + 1e-6)
+        alpha_v = max(float(3.0 if hyper_gn_alpha is None else hyper_gn_alpha), 2.0 + 1e-6)
     else:
         alpha_v = 3.0
     return _call_bas(prior_str, alpha_v)
+
+
+@jasp.step(cache="auto")
+def _bas_lm_exact_step(
+    y: np.ndarray,
+    X_full: np.ndarray,
+    w_vec: np.ndarray | None,
+    pred_names: list[str],
+    include_always: list[int],
+    groups: list[list[int]],
+    parents: list[list[int]],
+    prior_coef: str,
+    jzs_r: float | None,
+    g_prior_type: str | None,
+    g_prior_g: float | None,
+    hyper_g_alpha: float | None,
+    hyper_gl_alpha: float | None,
+    hyper_gn_alpha: float | None,
+    m_prior: str,
+    mp_a: float | None,
+    mp_b: float | None,
+    mp_prob: float | None,
+    mp_u: float | None,
+    mp_lam: float | None,
+) -> dict[str, Any]:
+    return _bas_lm_impl(
+        y=y,
+        X_full=X_full,
+        w_vec=w_vec,
+        pred_names=pred_names,
+        include_always=include_always,
+        groups=groups,
+        parents=parents,
+        prior_coef=prior_coef,
+        jzs_r=jzs_r,
+        g_prior_type=g_prior_type,
+        g_prior_g=g_prior_g,
+        hyper_g_alpha=hyper_g_alpha,
+        hyper_gl_alpha=hyper_gl_alpha,
+        hyper_gn_alpha=hyper_gn_alpha,
+        m_prior=m_prior,
+        mp_a=mp_a,
+        mp_b=mp_b,
+        mp_prob=mp_prob,
+        mp_u=mp_u,
+        mp_lam=mp_lam,
+        exact_max_p=16,
+        mcmc_iters=10000,
+        seed_val=1,
+    )
+
+
+@jasp.step(cache="always")
+def _bas_lm_mcmc_step(
+    y: np.ndarray,
+    X_full: np.ndarray,
+    w_vec: np.ndarray | None,
+    pred_names: list[str],
+    include_always: list[int],
+    groups: list[list[int]],
+    parents: list[list[int]],
+    prior_coef: str,
+    jzs_r: float | None,
+    g_prior_type: str | None,
+    g_prior_g: float | None,
+    hyper_g_alpha: float | None,
+    hyper_gl_alpha: float | None,
+    hyper_gn_alpha: float | None,
+    m_prior: str,
+    mp_a: float | None,
+    mp_b: float | None,
+    mp_prob: float | None,
+    mp_u: float | None,
+    mp_lam: float | None,
+    exact_max_p: int,
+    mcmc_iters: int,
+    seed_val: int,
+) -> dict[str, Any]:
+    return _bas_lm_impl(
+        y=y,
+        X_full=X_full,
+        w_vec=w_vec,
+        pred_names=pred_names,
+        include_always=include_always,
+        groups=groups,
+        parents=parents,
+        prior_coef=prior_coef,
+        jzs_r=jzs_r,
+        g_prior_type=g_prior_type,
+        g_prior_g=g_prior_g,
+        hyper_g_alpha=hyper_g_alpha,
+        hyper_gl_alpha=hyper_gl_alpha,
+        hyper_gn_alpha=hyper_gn_alpha,
+        m_prior=m_prior,
+        mp_a=mp_a,
+        mp_b=mp_b,
+        mp_prob=mp_prob,
+        mp_u=mp_u,
+        mp_lam=mp_lam,
+        exact_max_p=exact_max_p,
+        mcmc_iters=mcmc_iters,
+        seed_val=seed_val,
+    )
 
 
 @jasp.analysis("RegressionLinearBayesian")
@@ -287,33 +391,101 @@ def RegressionLinearBayesian(data: jasp.Dataset, opts: RegressionLinearBayesianO
 
     groups, parents = build_groups_and_parents(terms, dm)
     disp_names = ["Intercept", *dm.col_names_raw[1:]]
-    seed_val = opts.seed if opts.setSeed else 1
 
-    bas_res = _bas_lm_step(
-        y=y_vec,
-        X_full=dm.X,
-        w_vec=w_vec,
-        pred_names=disp_names[1:],
-        include_always=include_always,
-        groups=groups,
-        parents=parents,
-        prior_coef=opts.priorRegressionCoefficients,
-        jzs_r=opts.jzsRScale,
-        g_prior_type=opts.gPriorType,
-        g_prior_g=opts.gPriorG,
-        hyper_g_alpha=opts.hyperGAlpha,
-        hyper_gl_alpha=opts.hyperGLaplaceAlpha,
-        hyper_gn_alpha=opts.hyperGNAlpha,
-        m_prior=opts.modelPrior,
-        mp_a=opts.betaBinomialParamA,
-        mp_b=opts.betaBinomialParamB,
-        mp_prob=opts.bernoulliParam,
-        mp_u=opts.castilloParamU,
-        mp_lam=opts.wilsonParamLambda,
-        sampling_method=opts.samplingMethod,
-        n_samples=opts.samples,
-        seed_val=seed_val,
-    )
+    # Normalize inactive prior & model-prior hyperparameters to None so editing unused fields hits cache
+    pr_c = opts.priorRegressionCoefficients
+    mp_c = opts.modelPrior
+    jzs_r = opts.jzsRScale if pr_c == "jzs" else None
+    g_prior_type = opts.gPriorType if pr_c == "gPrior" else None
+    g_prior_g = opts.gPriorG if (pr_c == "gPrior" and opts.gPriorType != "n") else None
+    hyper_g_alpha = opts.hyperGAlpha if pr_c == "hyperG" else None
+    hyper_gl_alpha = opts.hyperGLaplaceAlpha if pr_c == "hyperGLaplace" else None
+    hyper_gn_alpha = opts.hyperGNAlpha if pr_c == "hyperGN" else None
+    mp_a = opts.betaBinomialParamA if mp_c == "betaBinomial" else None
+    mp_b = opts.betaBinomialParamB if mp_c == "betaBinomial" else None
+    mp_prob = opts.bernoulliParam if mp_c == "bernoulli" else None
+    mp_u = opts.castilloParamU if mp_c == "castillo" else None
+    mp_lam = opts.wilsonParamLambda if mp_c == "wilson" else None
+
+    uses_mcmc = (opts.samplingMethod == "mcmc") or ((dm.X.shape[1] - 1) > 16)
+    if uses_mcmc:
+        exact_max_p = 0 if opts.samplingMethod == "mcmc" else 16
+        mcmc_iters = max(opts.samples, 5000) if opts.samplingMethod == "mcmc" else 10000
+        if opts.setSeed:
+            bas_res = _bas_lm_mcmc_step(
+                y=y_vec,
+                X_full=dm.X,
+                w_vec=w_vec,
+                pred_names=disp_names[1:],
+                include_always=include_always,
+                groups=groups,
+                parents=parents,
+                prior_coef=pr_c,
+                jzs_r=jzs_r,
+                g_prior_type=g_prior_type,
+                g_prior_g=g_prior_g,
+                hyper_g_alpha=hyper_g_alpha,
+                hyper_gl_alpha=hyper_gl_alpha,
+                hyper_gn_alpha=hyper_gn_alpha,
+                m_prior=mp_c,
+                mp_a=mp_a,
+                mp_b=mp_b,
+                mp_prob=mp_prob,
+                mp_u=mp_u,
+                mp_lam=mp_lam,
+                exact_max_p=exact_max_p,
+                mcmc_iters=mcmc_iters,
+                seed_val=int(opts.seed),
+            )
+        else:
+            bas_res = _bas_lm_impl(
+                y=y_vec,
+                X_full=dm.X,
+                w_vec=w_vec,
+                pred_names=disp_names[1:],
+                include_always=include_always,
+                groups=groups,
+                parents=parents,
+                prior_coef=pr_c,
+                jzs_r=jzs_r,
+                g_prior_type=g_prior_type,
+                g_prior_g=g_prior_g,
+                hyper_g_alpha=hyper_g_alpha,
+                hyper_gl_alpha=hyper_gl_alpha,
+                hyper_gn_alpha=hyper_gn_alpha,
+                m_prior=mp_c,
+                mp_a=mp_a,
+                mp_b=mp_b,
+                mp_prob=mp_prob,
+                mp_u=mp_u,
+                mp_lam=mp_lam,
+                exact_max_p=exact_max_p,
+                mcmc_iters=mcmc_iters,
+                seed_val=secrets.randbelow(2**31),
+            )
+    else:
+        bas_res = _bas_lm_exact_step(
+            y=y_vec,
+            X_full=dm.X,
+            w_vec=w_vec,
+            pred_names=disp_names[1:],
+            include_always=include_always,
+            groups=groups,
+            parents=parents,
+            prior_coef=pr_c,
+            jzs_r=jzs_r,
+            g_prior_type=g_prior_type,
+            g_prior_g=g_prior_g,
+            hyper_g_alpha=hyper_g_alpha,
+            hyper_gl_alpha=hyper_gl_alpha,
+            hyper_gn_alpha=hyper_gn_alpha,
+            m_prior=mp_c,
+            mp_a=mp_a,
+            mp_b=mp_b,
+            mp_prob=mp_prob,
+            mp_u=mp_u,
+            mp_lam=mp_lam,
+        )
 
     is_ic = opts.priorRegressionCoefficients in ("aic", "bic")
     cond_data = _bas_cond_step(

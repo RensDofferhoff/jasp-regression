@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import secrets
 from typing import Any, Literal
 
 import numpy as np
@@ -133,90 +134,105 @@ def _support_flag(bf10: float) -> str:
     return ""
 
 
+def _extract_pair_xy(df_pair: pl.DataFrame, var_a: str, var_b: str) -> tuple[np.ndarray, np.ndarray]:
+    x = np.asarray(df_pair.get_column(var_a).cast(pl.Float64).to_numpy(), dtype=np.float64)
+    y = np.asarray(df_pair.get_column(var_b).cast(pl.Float64).to_numpy(), dtype=np.float64)
+    ok = np.isfinite(x) & np.isfinite(y)
+    return x[ok], y[ok]
+
+
 @jasp.step(cache="auto")
-def _bcor_core_step(
-    df_sub: pl.DataFrame,
-    vars_list: list[str],
-    methods: list[str],
+def _bcor_pair_base_step(
+    df_pair: pl.DataFrame,
+    var_a: str,
+    var_b: str,
+    method: str,
     prior_width: float,
-    na_action: Literal["pairwise", "listwise"],
-    seed_val: int,
 ) -> dict[str, Any]:
-    arr_raw = {
-        v: np.asarray(df_sub.get_column(v).cast(pl.Float64).to_numpy(), dtype=np.float64)
-        for v in vars_list
-    }
-    all_ok = np.ones(df_sub.height, dtype=bool)
-    for v in vars_list:
-        all_ok &= np.isfinite(arr_raw[v])
-    cols_cc = {v: a[all_ok] for v, a in arr_raw.items()}
-    arr_map = cols_cc if na_action == "listwise" else arr_raw
-
-    p = len(vars_list)
-    pairs: dict[str, Any] = {}
-    for i in range(p - 1):
-        for j in range(i + 1, p):
-            key = f"{i}:{j}"
-            x = arr_map[vars_list[i]]
-            y = arr_map[vars_list[j]]
-            ok = np.isfinite(x) & np.isfinite(y)
-            xv = x[ok]
-            yv = y[ok]
-            n = len(xv)
-            m_res: dict[str, Any] = {}
-            if n >= 3 and float(np.std(xv, ddof=1)) > 0.0 and float(np.std(yv, ddof=1)) > 0.0:
-                for m in methods:
-                    jasp.check_cancelled()
-                    try:
-                        if m == "pearson":
-                            m_res[m] = jb.pearson_bf(xv.tolist(), yv.tolist(), kappa=prior_width, alternative="two-sided", ci_level=0.95)
-                        elif m == "kendall":
-                            m_res[m] = jb.kendall_bf(xv.tolist(), yv.tolist(), kappa=prior_width, alternative="two-sided", ci_level=0.95)
-                        else:
-                            m_res[m] = jb.spearman_bf(xv.tolist(), yv.tolist(), kappa=prior_width, alternative="two-sided", n_samples=1000, n_chains=4, ci_level=0.95, seed=seed_val)
-                    except Exception:
-                        m_res[m] = None
-            pairs[key] = {"n": n, "x": xv, "y": yv, "methods": m_res}
-
-    return {"pairs": pairs, "cols": arr_map, "cols_cc": cols_cc}
+    """Deterministic per canonical pair `(var_a <= var_b)` base step for Pearson/Kendall (no seed)."""
+    jasp.check_cancelled()
+    xv, yv = _extract_pair_xy(df_pair, var_a, var_b)
+    n = len(xv)
+    base: dict[str, Any] | None = None
+    if n >= 3 and float(np.std(xv, ddof=1)) > 0.0 and float(np.std(yv, ddof=1)) > 0.0:
+        try:
+            if method == "pearson":
+                base = jb.pearson_bf(xv.tolist(), yv.tolist(), kappa=prior_width, alternative="two-sided", ci_level=0.95)
+            elif method == "kendall":
+                base = jb.kendall_bf(xv.tolist(), yv.tolist(), kappa=prior_width, alternative="two-sided", ci_level=0.95)
+        except Exception:
+            base = None
+    return {"n": int(n), "x": xv, "y": yv, "base": base}
 
 
 @jasp.step(cache="auto")
-def _bcor_eval_step(
-    core: dict[str, Any],
-    methods: list[str],
+def _bcor_pair_eval_step(
+    base: dict[str, Any] | None,
+    n: int,
+    method: str,
     prior_width: float,
     alternative: Literal["twoSided", "greater", "less"],
     ci_level: float,
-    seed_val: int,
-) -> dict[str, dict[str, Any]]:
-    """Cheap recomputation of BF/CI when `alternative` or `ciLevel` toggles."""
+) -> dict[str, Any] | None:
+    """Cheap recomputation of Pearson/Kendall BF & CI when `alternative` or `ciLevel` toggles."""
+    if base is None:
+        return None
     alt_rs = _alt_to_rs(alternative)
-    out: dict[str, dict[str, Any]] = {}
-    for key, rec in core["pairs"].items():
-        out[key] = {}
-        xv: np.ndarray = rec["x"]
-        yv: np.ndarray = rec["y"]
-        n = int(rec["n"])
-        for m in methods:
-            jasp.check_cancelled()
-            base = rec["methods"].get(m)
-            if base is None:
-                out[key][m] = None
-                continue
-            if alt_rs == "two-sided" and abs(ci_level - 0.95) < 1e-8:
-                out[key][m] = base
-                continue
-            try:
-                if m == "pearson":
-                    out[key][m] = jb.pearson_bf_from_stat(float(base["stat"]), n, kappa=prior_width, alternative=alt_rs, ci_level=ci_level)
-                elif m == "kendall":
-                    out[key][m] = jb.kendall_bf_from_stat(float(base["stat"]), n, kappa=prior_width, alternative=alt_rs, ci_level=ci_level)
-                else:
-                    out[key][m] = jb.spearman_bf(xv.tolist(), yv.tolist(), kappa=prior_width, alternative=alt_rs, n_samples=1000, n_chains=4, ci_level=ci_level, seed=seed_val)
-            except Exception:
-                out[key][m] = base
-    return out
+    if alt_rs == "two-sided" and abs(ci_level - 0.95) < 1e-8:
+        return base
+    jasp.check_cancelled()
+    try:
+        if method == "pearson":
+            return jb.pearson_bf_from_stat(float(base["stat"]), n, kappa=prior_width, alternative=alt_rs, ci_level=ci_level)
+        if method == "kendall":
+            return jb.kendall_bf_from_stat(float(base["stat"]), n, kappa=prior_width, alternative=alt_rs, ci_level=ci_level)
+    except Exception:
+        return base
+    return base
+
+
+def _bcor_spearman_impl(
+    df_pair: pl.DataFrame,
+    var_a: str,
+    var_b: str,
+    prior_width: float,
+    alt_rs: str,
+    ci_level: float,
+    seed_val: int,
+) -> dict[str, Any]:
+    """Single 4-chain Spearman BF MCMC run for one canonical pair."""
+    jasp.check_cancelled()
+    xv, yv = _extract_pair_xy(df_pair, var_a, var_b)
+    n = len(xv)
+    res: dict[str, Any] | None = None
+    if n >= 3 and float(np.std(xv, ddof=1)) > 0.0 and float(np.std(yv, ddof=1)) > 0.0:
+        try:
+            res = jb.spearman_bf(
+                xv.tolist(),
+                yv.tolist(),
+                kappa=prior_width,
+                alternative=alt_rs,
+                n_samples=1000,
+                n_chains=4,
+                ci_level=ci_level,
+                seed=int(seed_val),
+            )
+        except Exception:
+            res = None
+    return {"n": int(n), "x": xv, "y": yv, "res": res}
+
+
+@jasp.step(cache="always")
+def _bcor_spearman_step(
+    df_pair: pl.DataFrame,
+    var_a: str,
+    var_b: str,
+    prior_width: float,
+    alt_rs: str,
+    ci_level: float,
+    seed_val: int,
+) -> dict[str, Any]:
+    return _bcor_spearman_impl(df_pair, var_a, var_b, prior_width, alt_rs, ci_level, seed_val)
 
 
 def _pearson_posterior_curve(
@@ -290,116 +306,235 @@ def _kendall_posterior_curve(
 
 
 @jasp.step(cache="auto")
-def _bcor_lines_step(
-    x: np.ndarray,
-    y: np.ndarray,
+def _bcor_post_curve_step(
+    stat_v: float,
+    n: int,
     method: str,
-    bf_obj: dict[str, Any],
+    log_bf10: float,
+    bf10: float,
     prior_width: float,
     alternative: Literal["twoSided", "greater", "less"],
-    need_post: bool,
-    need_rob: bool,
-    need_seq: bool,
+) -> dict[str, Any]:
+    """Independent posterior/prior density curve step (decoupled from robustness/sequential/CI level)."""
+    bf_min = {"log_bf10": log_bf10, "bf10": bf10}
+    if method == "pearson":
+        gx, pr, po, pr0, po0 = _pearson_posterior_curve(stat_v, n, prior_width, alternative, bf_min)
+    elif method == "kendall":
+        gx, pr, po, pr0, po0 = _kendall_posterior_curve(stat_v, n, prior_width, alternative, bf_min)
+    else:
+        # Latent normal Pearson surrogate for Spearman curve scaled by BF10
+        r_eq = 2.0 * math.sin(math.pi / 6.0 * stat_v)
+        r_eq = max(min(r_eq, 0.999), -0.999)
+        gx, pr, po, pr0, po0 = _pearson_posterior_curve(r_eq, n, prior_width, alternative, bf_min)
+    return {"x": gx, "prior": pr, "posterior": po, "prior0": pr0, "post0": po0}
+
+
+def _make_rob_kappas(n_k: int) -> np.ndarray:
+    # Match Classic JASP bstats:::makeKappas(n_k): quadratic spacing near 0 -> 2.0,
+    # with exact point-null limit BF10 = 1.0 at the first two boundary points near kappa = 0.
+    kappas = np.sin(np.linspace(1.5 * math.pi, 2.0 * math.pi, n_k)) + 1.0
+    kappas[0] = kappas[1] / 10.0
+    kappas[-1] = 1.0
+    return 2.0 * kappas
+
+
+@jasp.step(cache="auto")
+def _bcor_rob_det_step(
+    stat_v: float,
+    n: int,
+    method: str,
+    alternative: Literal["twoSided", "greater", "less"],
+) -> dict[str, Any]:
+    """Deterministic BF robustness curve for Pearson/Kendall (no seed, decoupled from post/seq)."""
+    alt_rs = _alt_to_rs(alternative)
+    kappas = _make_rob_kappas(50)
+    bfs_r: list[float] = [1.0, 1.0]
+    lbfs_r: list[float] = [0.0, 0.0]
+    for kp in kappas[2:]:
+        jasp.check_cancelled()
+        if method == "pearson":
+            res = jb.pearson_bf_from_stat(stat_v, n, kappa=float(kp), alternative=alt_rs, ci_level=0.95)
+        else:
+            res = jb.kendall_bf_from_stat(stat_v, n, kappa=float(kp), alternative=alt_rs, ci_level=0.95)
+        bf_v = float(res["bf10"])
+        lbf_v = float(res["log_bf10"])
+        bfs_r.append(bf_v if math.isfinite(bf_v) else 1.0)
+        lbfs_r.append(lbf_v if math.isfinite(lbf_v) else 0.0)
+    return {"rscale": kappas.tolist(), "bf10": bfs_r, "log_bf10": lbfs_r}
+
+
+def _bcor_rob_spearman_impl(
+    x: np.ndarray,
+    y: np.ndarray,
+    alternative: Literal["twoSided", "greater", "less"],
     seed_val: int,
 ) -> dict[str, Any]:
     alt_rs = _alt_to_rs(alternative)
+    kappas = _make_rob_kappas(15)
+    bfs_r: list[float] = [1.0, 1.0]
+    lbfs_r: list[float] = [0.0, 0.0]
+    x_list = x.tolist()
+    y_list = y.tolist()
+    for kp in kappas[2:]:
+        jasp.check_cancelled()
+        res = jb.spearman_bf(
+            x_list,
+            y_list,
+            kappa=float(kp),
+            alternative=alt_rs,
+            n_samples=400,
+            n_chains=2,
+            ci_level=0.95,
+            seed=int(seed_val),
+        )
+        bf_v = float(res["bf10"])
+        lbf_v = float(res["log_bf10"])
+        bfs_r.append(bf_v if math.isfinite(bf_v) else 1.0)
+        lbfs_r.append(lbf_v if math.isfinite(lbf_v) else 0.0)
+    return {"rscale": kappas.tolist(), "bf10": bfs_r, "log_bf10": lbfs_r}
+
+
+@jasp.step(cache="always")
+def _bcor_rob_spearman_step(
+    x: np.ndarray,
+    y: np.ndarray,
+    alternative: Literal["twoSided", "greater", "less"],
+    seed_val: int,
+) -> dict[str, Any]:
+    return _bcor_rob_spearman_impl(x, y, alternative, seed_val)
+
+
+@jasp.step(cache="auto")
+def _bcor_seq_det_step(
+    x: np.ndarray,
+    y: np.ndarray,
+    method: str,
+    prior_width: float,
+    alternative: Literal["twoSided", "greater", "less"],
+) -> dict[str, Any] | None:
+    """Deterministic BF sequential curve for Pearson/Kendall (no seed, decoupled from post/rob)."""
     n = len(x)
-    stat_v = float(bf_obj["stat"])
-
-    post_data: dict[str, Any] | None = None
-    if need_post:
-        if method == "pearson":
-            gx, pr, po, pr0, po0 = _pearson_posterior_curve(stat_v, n, prior_width, alternative, bf_obj)
-        elif method == "kendall":
-            gx, pr, po, pr0, po0 = _kendall_posterior_curve(stat_v, n, prior_width, alternative, bf_obj)
-        else:
-            # Latent normal Pearson surrogate for Spearman curve scaled by BF10
-            r_eq = 2.0 * math.sin(math.pi / 6.0 * stat_v)
-            r_eq = max(min(r_eq, 0.999), -0.999)
-            gx, pr, po, pr0, po0 = _pearson_posterior_curve(r_eq, n, prior_width, alternative, bf_obj)
-        post_data = {
-            "x": gx,
-            "prior": pr,
-            "posterior": po,
-            "prior0": pr0,
-            "post0": po0,
-        }
-
-    rob_data: dict[str, Any] | None = None
-    if need_rob:
-        n_k = 15 if method == "spearman" else 50
-        # Match Classic JASP bstats:::makeKappas(n_k): quadratic spacing near 0 -> 2.0,
-        # with exact point-null limit BF10 = 1.0 at the first two boundary points near kappa = 0.
-        kappas = np.sin(np.linspace(1.5 * math.pi, 2.0 * math.pi, n_k)) + 1.0
-        kappas[0] = kappas[1] / 10.0
-        kappas[-1] = 1.0
-        kappas = 2.0 * kappas
-        bfs_r: list[float] = [1.0, 1.0]
-        lbfs_r: list[float] = [0.0, 0.0]
-        for kp in kappas[2:]:
-            jasp.check_cancelled()
+    if n < 3:
+        return None
+    alt_rs = _alt_to_rs(alternative)
+    seq_ns: list[int] = [1, 2]
+    seq_bfs: list[float] = [1.0, 1.0]
+    ns = list(range(3, n + 1)) if n <= 250 else sorted(set(list(range(3, 31)) + [int(round(v)) for v in np.linspace(31, n, 120)]))
+    for m_n in ns:
+        jasp.check_cancelled()
+        xs = x[:m_n]
+        ys = y[:m_n]
+        if float(np.std(xs, ddof=1)) <= 0.0 or float(np.std(ys, ddof=1)) <= 0.0:
+            seq_ns.append(m_n)
+            seq_bfs.append(1.0)
+            continue
+        try:
             if method == "pearson":
-                res = jb.pearson_bf_from_stat(stat_v, n, kappa=float(kp), alternative=alt_rs, ci_level=0.95)
-            elif method == "kendall":
-                res = jb.kendall_bf_from_stat(stat_v, n, kappa=float(kp), alternative=alt_rs, ci_level=0.95)
+                res = jb.pearson_bf(xs.tolist(), ys.tolist(), kappa=prior_width, alternative=alt_rs, ci_level=0.95)
             else:
-                res = jb.spearman_bf(
-                    x.tolist(),
-                    y.tolist(),
-                    kappa=float(kp),
-                    alternative=alt_rs,
-                    n_samples=400,
-                    n_chains=2,
-                    ci_level=0.95,
-                    seed=seed_val,
-                )
+                res = jb.kendall_bf(xs.tolist(), ys.tolist(), kappa=prior_width, alternative=alt_rs, ci_level=0.95)
             bf_v = float(res["bf10"])
-            lbf_v = float(res["log_bf10"])
-            bfs_r.append(bf_v if math.isfinite(bf_v) else 1.0)
-            lbfs_r.append(lbf_v if math.isfinite(lbf_v) else 0.0)
-        rob_data = {"rscale": kappas.tolist(), "bf10": bfs_r, "log_bf10": lbfs_r}
+            seq_ns.append(m_n)
+            seq_bfs.append(bf_v if math.isfinite(bf_v) and bf_v > 0.0 else 1.0)
+        except Exception:
+            seq_ns.append(m_n)
+            seq_bfs.append(1.0)
+    return {"n": seq_ns, "bf10": seq_bfs} if len(seq_ns) >= 3 else None
 
-    seq_data: dict[str, Any] | None = None
-    if need_seq and n >= 3:
-        # Match Classic JASP bstats::computeCorSequentialLine: n = 1, 2 have BF10 = 1.0, then n = 3..N
-        seq_ns: list[int] = [1, 2]
-        seq_bfs: list[float] = [1.0, 1.0]
-        if method == "spearman":
-            if n >= 4:
-                ns = sorted(set(int(round(v)) for v in np.linspace(4, n, min(n - 3, 35))))
-                seq_ns.append(3)
-                seq_bfs.append(1.0)
-            else:
-                ns = []
-        elif n <= 250:
-            ns = list(range(3, n + 1))
-        else:
-            ns = sorted(set(list(range(3, 31)) + [int(round(v)) for v in np.linspace(31, n, 120)]))
-        for m_n in ns:
-            jasp.check_cancelled()
-            xs = x[:m_n]
-            ys = y[:m_n]
-            if float(np.std(xs, ddof=1)) <= 0.0 or float(np.std(ys, ddof=1)) <= 0.0:
-                seq_ns.append(m_n)
-                seq_bfs.append(1.0)
-                continue
-            try:
-                if method == "pearson":
-                    res = jb.pearson_bf(xs.tolist(), ys.tolist(), kappa=prior_width, alternative=alt_rs, ci_level=0.95)
-                elif method == "kendall":
-                    res = jb.kendall_bf(xs.tolist(), ys.tolist(), kappa=prior_width, alternative=alt_rs, ci_level=0.95)
-                else:
-                    res = jb.spearman_bf(xs.tolist(), ys.tolist(), kappa=prior_width, alternative=alt_rs, n_samples=500, n_chains=2, ci_level=0.95, seed=seed_val)
-                bf_v = float(res["bf10"])
-                seq_ns.append(m_n)
-                seq_bfs.append(bf_v if math.isfinite(bf_v) and bf_v > 0.0 else 1.0)
-            except Exception:
-                seq_ns.append(m_n)
-                seq_bfs.append(1.0)
-        if len(seq_ns) >= 3:
-            seq_data = {"n": seq_ns, "bf10": seq_bfs}
 
-    return {"post": post_data, "rob": rob_data, "seq": seq_data}
+def _bcor_seq_spearman_impl(
+    x: np.ndarray,
+    y: np.ndarray,
+    prior_width: float,
+    alternative: Literal["twoSided", "greater", "less"],
+    seed_val: int,
+) -> dict[str, Any] | None:
+    n = len(x)
+    if n < 3:
+        return None
+    alt_rs = _alt_to_rs(alternative)
+    seq_ns: list[int] = [1, 2]
+    seq_bfs: list[float] = [1.0, 1.0]
+    if n >= 4:
+        ns = sorted(set(int(round(v)) for v in np.linspace(4, n, min(n - 3, 35))))
+        seq_ns.append(3)
+        seq_bfs.append(1.0)
+    else:
+        ns = []
+    for m_n in ns:
+        jasp.check_cancelled()
+        xs = x[:m_n]
+        ys = y[:m_n]
+        if float(np.std(xs, ddof=1)) <= 0.0 or float(np.std(ys, ddof=1)) <= 0.0:
+            seq_ns.append(m_n)
+            seq_bfs.append(1.0)
+            continue
+        try:
+            res = jb.spearman_bf(
+                xs.tolist(),
+                ys.tolist(),
+                kappa=prior_width,
+                alternative=alt_rs,
+                n_samples=500,
+                n_chains=2,
+                ci_level=0.95,
+                seed=int(seed_val),
+            )
+            bf_v = float(res["bf10"])
+            seq_ns.append(m_n)
+            seq_bfs.append(bf_v if math.isfinite(bf_v) and bf_v > 0.0 else 1.0)
+        except Exception:
+            seq_ns.append(m_n)
+            seq_bfs.append(1.0)
+    return {"n": seq_ns, "bf10": seq_bfs} if len(seq_ns) >= 3 else None
+
+
+@jasp.step(cache="always")
+def _bcor_seq_spearman_step(
+    x: np.ndarray,
+    y: np.ndarray,
+    prior_width: float,
+    alternative: Literal["twoSided", "greater", "less"],
+    seed_val: int,
+) -> dict[str, Any] | None:
+    return _bcor_seq_spearman_impl(x, y, prior_width, alternative, seed_val)
+
+
+def _compute_bcor_rob(
+    x: np.ndarray,
+    y: np.ndarray,
+    stat_v: float,
+    n: int,
+    method: str,
+    alternative: Literal["twoSided", "greater", "less"],
+    set_seed: bool,
+    seed: int,
+) -> dict[str, Any]:
+    if method == "spearman":
+        if set_seed:
+            return _bcor_rob_spearman_step(x=x, y=y, alternative=alternative, seed_val=int(seed))
+        return _bcor_rob_spearman_impl(x=x, y=y, alternative=alternative, seed_val=secrets.randbelow(2**31))
+    return _bcor_rob_det_step(stat_v=stat_v, n=n, method=method, alternative=alternative)
+
+
+def _compute_bcor_seq(
+    x: np.ndarray,
+    y: np.ndarray,
+    method: str,
+    prior_width: float,
+    alternative: Literal["twoSided", "greater", "less"],
+    set_seed: bool,
+    seed: int,
+) -> dict[str, Any] | None:
+    if method == "spearman":
+        if set_seed:
+            return _bcor_seq_spearman_step(
+                x=x, y=y, prior_width=prior_width, alternative=alternative, seed_val=int(seed)
+            )
+        return _bcor_seq_spearman_impl(
+            x=x, y=y, prior_width=prior_width, alternative=alternative, seed_val=secrets.randbelow(2**31)
+        )
+    return _bcor_seq_det_step(x=x, y=y, method=method, prior_width=prior_width, alternative=alternative)
 
 
 @jasp.analysis("CorrelationBayesian")
@@ -423,25 +558,105 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
     df_sub, rids, disp_map = extract_df_with_row_ids(data, vars_list, complete=False)
     disp_vars = [disp_map[v] for v in vars_list]
     p_len = len(vars_list)
-    seed_val = opts.seed if opts.setSeed else 1
     prior_w = max(0.003, float(opts.priorWidth))
+    alt_rs = _alt_to_rs(opts.alternative)
 
-    core = _bcor_core_step(
-        df_sub=df_sub,
-        vars_list=vars_list,
-        methods=methods,
-        prior_width=prior_w,
-        na_action=opts.naAction,
-        seed_val=seed_val,
-    )
-    eval_res = _bcor_eval_step(
-        core=core,
-        methods=methods,
-        prior_width=prior_w,
-        alternative=opts.alternative,
-        ci_level=opts.ciLevel,
-        seed_val=seed_val,
-    )
+    arr_raw: dict[str, np.ndarray] | None = None
+    cols_cc: dict[str, np.ndarray] | None = None
+    if opts.naAction == "listwise" or opts.linearityTest:
+        arr_raw = {
+            v: np.asarray(df_sub.get_column(v).cast(pl.Float64).to_numpy(), dtype=np.float64)
+            for v in vars_list
+        }
+        all_ok = np.ones(df_sub.height, dtype=bool)
+        for v in vars_list:
+            all_ok &= np.isfinite(arr_raw[v])
+        cols_cc = {v: a[all_ok] for v, a in arr_raw.items()}
+        df_use = df_sub.filter(pl.Series(all_ok)) if opts.naAction == "listwise" else df_sub
+    else:
+        df_use = df_sub
+
+    def _eval_pair_method(va: str, vb: str, m: str) -> tuple[int, np.ndarray, np.ndarray, dict[str, Any] | None]:
+        df_pair = df_use.select([va, vb])
+        if m == "spearman":
+            if opts.setSeed:
+                sp_res = _bcor_spearman_step(
+                    df_pair=df_pair,
+                    var_a=va,
+                    var_b=vb,
+                    prior_width=prior_w,
+                    alt_rs=alt_rs,
+                    ci_level=opts.ciLevel,
+                    seed_val=int(opts.seed),
+                )
+            else:
+                sp_res = _bcor_spearman_impl(
+                    df_pair=df_pair,
+                    var_a=va,
+                    var_b=vb,
+                    prior_width=prior_w,
+                    alt_rs=alt_rs,
+                    ci_level=opts.ciLevel,
+                    seed_val=secrets.randbelow(2**31),
+                )
+            return int(sp_res["n"]), sp_res["x"], sp_res["y"], sp_res["res"]
+
+        base_rec = _bcor_pair_base_step(
+            df_pair=df_pair,
+            var_a=va,
+            var_b=vb,
+            method=m,
+            prior_width=prior_w,
+        )
+        ev_res = _bcor_pair_eval_step(
+            base=base_rec["base"],
+            n=int(base_rec["n"]),
+            method=m,
+            prior_width=prior_w,
+            alternative=opts.alternative,
+            ci_level=opts.ciLevel,
+        )
+        return int(base_rec["n"]), base_rec["x"], base_rec["y"], ev_res
+
+    # Loop per canonical (var_a <= var_b, method) outside @jasp.step
+    pairs_map: dict[str, dict[str, Any]] = {}
+    eval_res: dict[str, dict[str, Any]] = {}
+    for i in range(p_len - 1):
+        for j in range(i + 1, p_len):
+            vi, vj = vars_list[i], vars_list[j]
+            swapped = vi > vj
+            va, vb = (vj, vi) if swapped else (vi, vj)
+            key = f"{i}:{j}"
+            eval_res[key] = {}
+            n_pair = 0
+            x_canon: np.ndarray = np.empty(0, dtype=np.float64)
+            y_canon: np.ndarray = np.empty(0, dtype=np.float64)
+            for m in methods:
+                n_m, xc, yc, res_m = _eval_pair_method(va, vb, m)
+                n_pair = n_m
+                x_canon = xc
+                y_canon = yc
+                eval_res[key][m] = res_m
+            pairs_map[key] = {
+                "n": n_pair,
+                "x_canon": x_canon,
+                "y_canon": y_canon,
+                "x": y_canon if swapped else x_canon,
+                "y": x_canon if swapped else y_canon,
+            }
+
+    cols_map: dict[str, np.ndarray] = {}
+    if opts.matrixPlot:
+        if cols_cc is not None and opts.naAction == "listwise":
+            cols_map = cols_cc
+        elif arr_raw is not None:
+            cols_map = arr_raw
+        else:
+            cols_map = {
+                v: np.asarray(df_use.get_column(v).cast(pl.Float64).to_numpy(), dtype=np.float64)
+                for v in vars_list
+            }
+    core = {"pairs": pairs_map, "cols": cols_map, "cols_cc": cols_cc if cols_cc is not None else cols_map}
 
     bf_lbl = _bf_header_label(opts.bayesFactorType)
     ci_pct = f"{opts.ciLevel * 100:g}"
@@ -647,19 +862,15 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
                     bf_m = eval_res[key].get(m_first)
                     rec_m = core["pairs"][key]
                     if bf_m is not None and rec_m["n"] >= 3:
-                        lines_m = _bcor_lines_step(
-                            x=rec_m["x"],
-                            y=rec_m["y"],
+                        pld_m = _bcor_post_curve_step(
+                            stat_v=float(bf_m["stat"]),
+                            n=int(rec_m["n"]),
                             method=m_first,
-                            bf_obj=bf_m,
+                            log_bf10=float(bf_m["log_bf10"]),
+                            bf10=float(bf_m["bf10"]),
                             prior_width=prior_w,
                             alternative=opts.alternative,
-                            need_post=True,
-                            need_rob=False,
-                            need_seq=False,
-                            seed_val=seed_val,
                         )
-                        pld_m = lines_m.get("post")
                         if pld_m is not None:
                             lower_panels[(i, j)] = jg.prior_and_posterior(
                                 pld_m["x"],
@@ -710,27 +921,13 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
             a, b = (i_idx, j_idx) if i_idx < j_idx else (j_idx, i_idx)
             key = f"{a}:{b}"
             rec_pair = core["pairs"][key]
+            va_p, vb_p = (vars_list[b], vars_list[a]) if vars_list[a] > vars_list[b] else (vars_list[a], vars_list[b])
+            xc_p, yc_p = rec_pair["x_canon"], rec_pair["y_canon"]
             xv, yv = rec_pair["x"], rec_pair["y"]
 
             bf_obj = eval_res[key].get(pm)
             if bf_obj is None:
-                tmp_core = _bcor_core_step(
-                    df_sub=df_sub,
-                    vars_list=[vars_list[a], vars_list[b]],
-                    methods=[pm],
-                    prior_width=prior_w,
-                    na_action=opts.naAction,
-                    seed_val=seed_val,
-                )
-                tmp_eval = _bcor_eval_step(
-                    core=tmp_core,
-                    methods=[pm],
-                    prior_width=prior_w,
-                    alternative=opts.alternative,
-                    ci_level=opts.ciLevel,
-                    seed_val=seed_val,
-                )
-                bf_obj = tmp_eval["0:1"].get(pm)
+                _, _, _, bf_obj = _eval_pair_method(va_p, vb_p, pm)
 
             pair_lbl = f"{disp_map[v1]} - {disp_map[v2]}"
             if opts.scatterPlot and len(xv) >= 1:
@@ -763,21 +960,16 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
                 report.plot(f"scatterPair_{pk}", f"Scatterplot: {pair_lbl}", sp, width=460, height=340)
 
             if bf_obj is not None and (opts.priorPosteriorPlot or opts.bfRobustnessPlot or opts.bfSequentialPlot):
-                lines = _bcor_lines_step(
-                    x=xv,
-                    y=yv,
-                    method=pm,
-                    bf_obj=bf_obj,
-                    prior_width=prior_w,
-                    alternative=opts.alternative,
-                    need_post=opts.priorPosteriorPlot,
-                    need_rob=opts.bfRobustnessPlot,
-                    need_seq=opts.bfSequentialPlot,
-                    seed_val=seed_val,
-                )
-
-                if opts.priorPosteriorPlot and lines["post"] is not None:
-                    pld = lines["post"]
+                if opts.priorPosteriorPlot:
+                    pld = _bcor_post_curve_step(
+                        stat_v=float(bf_obj["stat"]),
+                        n=len(xc_p),
+                        method=pm,
+                        log_bf10=float(bf_obj["log_bf10"]),
+                        bf10=float(bf_obj["bf10"]),
+                        prior_width=prior_w,
+                        alternative=opts.alternative,
+                    )
                     pp_plt = jg.prior_and_posterior(
                         pld["x"],
                         pld["prior"],
@@ -801,8 +993,17 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
                     )
                     report.plot(f"priorPost_{pk}", f"Prior and Posterior: {pair_lbl}", pp_plt, width=480, height=300)
 
-                if opts.bfRobustnessPlot and lines["rob"] is not None:
-                    rld = lines["rob"]
+                if opts.bfRobustnessPlot:
+                    rld = _compute_bcor_rob(
+                        x=xc_p,
+                        y=yc_p,
+                        stat_v=float(bf_obj["stat"]),
+                        n=len(xc_p),
+                        method=pm,
+                        alternative=opts.alternative,
+                        set_seed=opts.setSeed,
+                        seed=opts.seed,
+                    )
                     rob_plt = jg.bf_robustness(
                         rld["rscale"],
                         rld["bf10"],
@@ -818,17 +1019,26 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
                     )
                     report.plot(f"bfRob_{pk}", f"BF Robustness: {pair_lbl}", rob_plt, width=480, height=320)
 
-                if opts.bfSequentialPlot and lines["seq"] is not None:
-                    sld = lines["seq"]
-                    seq_plt = jg.bf_sequential(
-                        sld["n"],
-                        sld["bf10"],
-                        hypothesis=alt_hyp,
-                        bf_type=opts.bayesFactorType,
-                        show_pizza=opts.bfSequentialPlotAdditionalInfo,
-                        width=480,
-                        height=320,
+                if opts.bfSequentialPlot:
+                    sld = _compute_bcor_seq(
+                        x=xc_p,
+                        y=yc_p,
+                        method=pm,
+                        prior_width=prior_w,
+                        alternative=opts.alternative,
+                        set_seed=opts.setSeed,
+                        seed=opts.seed,
                     )
-                    report.plot(f"bfSeq_{pk}", f"BF Sequential: {pair_lbl}", seq_plt, width=480, height=320)
+                    if sld is not None:
+                        seq_plt = jg.bf_sequential(
+                            sld["n"],
+                            sld["bf10"],
+                            hypothesis=alt_hyp,
+                            bf_type=opts.bayesFactorType,
+                            show_pizza=opts.bfSequentialPlotAdditionalInfo,
+                            width=480,
+                            height=320,
+                        )
+                        report.plot(f"bfSeq_{pk}", f"BF Sequential: {pair_lbl}", seq_plt, width=480, height=320)
 
     return report

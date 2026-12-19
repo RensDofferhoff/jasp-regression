@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from typing import Any, Literal
 
 import numpy as np
@@ -143,8 +144,7 @@ _GLM_PRIOR_MAP = {
 }
 
 
-@jasp.step(cache="auto")
-def _bas_glm_step(
+def _bas_glm_impl(
     y01: np.ndarray,
     X_full: np.ndarray,
     w_vec: np.ndarray | None,
@@ -153,19 +153,19 @@ def _bas_glm_step(
     groups: list[list[int]],
     parents: list[list[int]],
     prior_coef: str,
-    g_prior_type: str,
-    g_alpha: float,
-    cch_a: float,
-    cch_b: float,
-    cch_s: float,
+    g_prior_type: str | None,
+    g_alpha: float | None,
+    cch_a: float | None,
+    cch_b: float | None,
+    cch_s: float | None,
     m_prior: str,
-    mp_a: float,
-    mp_b: float,
-    mp_prob: float,
-    mp_u: float,
-    mp_lam: float,
-    sampling_method: str,
-    n_samples: int,
+    mp_a: float | None,
+    mp_b: float | None,
+    mp_prob: float | None,
+    mp_u: float | None,
+    mp_lam: float | None,
+    exact_max_p: int,
+    mcmc_iters: int,
     seed_val: int,
 ) -> dict[str, Any]:
     import jaspbayes_rs as jb
@@ -173,30 +173,33 @@ def _bas_glm_step(
     x_cols = [X_full[:, j].tolist() for j in range(1, X_full.shape[1])]
     y_list = y01.astype(np.float64).tolist()
     w_list = w_vec.tolist() if w_vec is not None else None
-    exact_max_p = 0 if sampling_method == "mcmc" else 13
-    mcmc_iters = max(n_samples, 3000) if sampling_method == "mcmc" else 5000
     mp_rs = _MODEL_PRIOR_MAP.get(m_prior, "beta-binomial")
-    if m_prior == "uniformSize":
-        mp_a = 1.0
-        mp_b = 1.0
+    eff_mp_a = 1.0 if mp_a is None else float(mp_a)
+    eff_mp_b = 1.0 if mp_b is None else float(mp_b)
+    eff_mp_prob = 0.5 if mp_prob is None else float(mp_prob)
+    eff_mp_u = 1.0 if mp_u is None else float(mp_u)
+    eff_mp_lam = 1.0 if mp_lam is None else float(mp_lam)
     prior_str = _GLM_PRIOR_MAP.get(prior_coef, "cch")
-    g_val = float(len(y01)) if g_prior_type == "n" else max(float(g_alpha), 1e-6)
+    eff_cch_a = 0.5 if cch_a is None else float(cch_a)
+    eff_cch_b = 2.0 if cch_b is None else float(cch_b)
+    eff_cch_s = 0.0 if cch_s is None else float(cch_s)
+    g_val = float(len(y01)) if (g_prior_type is None or g_prior_type == "n") else max(float(1.0 if g_alpha is None else g_alpha), 1e-6)
 
     return jb.bas_glm_logistic(
         y_list,
         x_cols,
         names=pred_names,
         prior=prior_str,
-        alpha=cch_a,
-        beta=cch_b,
-        s=cch_s,
+        alpha=eff_cch_a,
+        beta=eff_cch_b,
+        s=eff_cch_s,
         g=g_val,
         model_prior=mp_rs,
-        mp_alpha=mp_a,
-        mp_beta=mp_b,
-        mp_prob=mp_prob,
-        mp_u=mp_u,
-        mp_lambda=mp_lam,
+        mp_alpha=eff_mp_a,
+        mp_beta=eff_mp_b,
+        mp_prob=eff_mp_prob,
+        mp_u=eff_mp_u,
+        mp_lambda=eff_mp_lam,
         include_always=include_always,
         exact_max_p=exact_max_p,
         mcmc_iterations=mcmc_iters,
@@ -206,6 +209,105 @@ def _bas_glm_step(
         weights=w_list,
         groups=groups,
         parents=parents,
+    )
+
+
+@jasp.step(cache="auto")
+def _bas_glm_exact_step(
+    y01: np.ndarray,
+    X_full: np.ndarray,
+    w_vec: np.ndarray | None,
+    pred_names: list[str],
+    include_always: list[int],
+    groups: list[list[int]],
+    parents: list[list[int]],
+    prior_coef: str,
+    g_prior_type: str | None,
+    g_alpha: float | None,
+    cch_a: float | None,
+    cch_b: float | None,
+    cch_s: float | None,
+    m_prior: str,
+    mp_a: float | None,
+    mp_b: float | None,
+    mp_prob: float | None,
+    mp_u: float | None,
+    mp_lam: float | None,
+) -> dict[str, Any]:
+    return _bas_glm_impl(
+        y01=y01,
+        X_full=X_full,
+        w_vec=w_vec,
+        pred_names=pred_names,
+        include_always=include_always,
+        groups=groups,
+        parents=parents,
+        prior_coef=prior_coef,
+        g_prior_type=g_prior_type,
+        g_alpha=g_alpha,
+        cch_a=cch_a,
+        cch_b=cch_b,
+        cch_s=cch_s,
+        m_prior=m_prior,
+        mp_a=mp_a,
+        mp_b=mp_b,
+        mp_prob=mp_prob,
+        mp_u=mp_u,
+        mp_lam=mp_lam,
+        exact_max_p=13,
+        mcmc_iters=5000,
+        seed_val=1,
+    )
+
+
+@jasp.step(cache="always")
+def _bas_glm_mcmc_step(
+    y01: np.ndarray,
+    X_full: np.ndarray,
+    w_vec: np.ndarray | None,
+    pred_names: list[str],
+    include_always: list[int],
+    groups: list[list[int]],
+    parents: list[list[int]],
+    prior_coef: str,
+    g_prior_type: str | None,
+    g_alpha: float | None,
+    cch_a: float | None,
+    cch_b: float | None,
+    cch_s: float | None,
+    m_prior: str,
+    mp_a: float | None,
+    mp_b: float | None,
+    mp_prob: float | None,
+    mp_u: float | None,
+    mp_lam: float | None,
+    exact_max_p: int,
+    mcmc_iters: int,
+    seed_val: int,
+) -> dict[str, Any]:
+    return _bas_glm_impl(
+        y01=y01,
+        X_full=X_full,
+        w_vec=w_vec,
+        pred_names=pred_names,
+        include_always=include_always,
+        groups=groups,
+        parents=parents,
+        prior_coef=prior_coef,
+        g_prior_type=g_prior_type,
+        g_alpha=g_alpha,
+        cch_a=cch_a,
+        cch_b=cch_b,
+        cch_s=cch_s,
+        m_prior=m_prior,
+        mp_a=mp_a,
+        mp_b=mp_b,
+        mp_prob=mp_prob,
+        mp_u=mp_u,
+        mp_lam=mp_lam,
+        exact_max_p=exact_max_p,
+        mcmc_iters=mcmc_iters,
+        seed_val=seed_val,
     )
 
 
@@ -264,32 +366,97 @@ def RegressionLogisticBayesian(data: jasp.Dataset, opts: RegressionLogisticBayes
 
     groups, parents = build_groups_and_parents(terms, dm)
     disp_names = ["Intercept", *dm.col_names_paren[1:]]
-    seed_val = opts.seed if opts.setSeed else 1
 
-    bas_res = _bas_glm_step(
-        y01=y01,
-        X_full=dm.X,
-        w_vec=w_vec,
-        pred_names=disp_names[1:],
-        include_always=include_always,
-        groups=groups,
-        parents=parents,
-        prior_coef=opts.priorRegressionCoefficients,
-        g_prior_type=opts.gPriorType,
-        g_alpha=opts.gPriorAlpha,
-        cch_a=opts.cchPriorAlpha,
-        cch_b=opts.cchPriorBeta,
-        cch_s=opts.cchPriorS,
-        m_prior=opts.modelPrior,
-        mp_a=opts.betaBinomialParamA,
-        mp_b=opts.betaBinomialParamB,
-        mp_prob=opts.bernoulliParam,
-        mp_u=opts.castilloParamU,
-        mp_lam=opts.wilsonParamLambda,
-        sampling_method=opts.samplingMethod,
-        n_samples=opts.samples,
-        seed_val=seed_val,
-    )
+    # Normalize inactive prior & model-prior hyperparameters to None so editing unused fields hits cache
+    pr_c = opts.priorRegressionCoefficients
+    mp_c = opts.modelPrior
+    g_prior_type = opts.gPriorType if pr_c == "gPrior" else None
+    g_alpha = opts.gPriorAlpha if (pr_c == "gPrior" and opts.gPriorType != "n") else None
+    cch_a = opts.cchPriorAlpha if pr_c == "cch" else None
+    cch_b = opts.cchPriorBeta if pr_c == "cch" else None
+    cch_s = opts.cchPriorS if pr_c == "cch" else None
+    mp_a = opts.betaBinomialParamA if mp_c == "betaBinomial" else None
+    mp_b = opts.betaBinomialParamB if mp_c == "betaBinomial" else None
+    mp_prob = opts.bernoulliParam if mp_c == "bernoulli" else None
+    mp_u = opts.castilloParamU if mp_c == "castillo" else None
+    mp_lam = opts.wilsonParamLambda if mp_c == "wilson" else None
+
+    uses_mcmc = (opts.samplingMethod == "mcmc") or ((dm.X.shape[1] - 1) > 13)
+    if uses_mcmc:
+        exact_max_p = 0 if opts.samplingMethod == "mcmc" else 13
+        mcmc_iters = max(opts.samples, 3000) if opts.samplingMethod == "mcmc" else 5000
+        if opts.setSeed:
+            bas_res = _bas_glm_mcmc_step(
+                y01=y01,
+                X_full=dm.X,
+                w_vec=w_vec,
+                pred_names=disp_names[1:],
+                include_always=include_always,
+                groups=groups,
+                parents=parents,
+                prior_coef=pr_c,
+                g_prior_type=g_prior_type,
+                g_alpha=g_alpha,
+                cch_a=cch_a,
+                cch_b=cch_b,
+                cch_s=cch_s,
+                m_prior=mp_c,
+                mp_a=mp_a,
+                mp_b=mp_b,
+                mp_prob=mp_prob,
+                mp_u=mp_u,
+                mp_lam=mp_lam,
+                exact_max_p=exact_max_p,
+                mcmc_iters=mcmc_iters,
+                seed_val=int(opts.seed),
+            )
+        else:
+            bas_res = _bas_glm_impl(
+                y01=y01,
+                X_full=dm.X,
+                w_vec=w_vec,
+                pred_names=disp_names[1:],
+                include_always=include_always,
+                groups=groups,
+                parents=parents,
+                prior_coef=pr_c,
+                g_prior_type=g_prior_type,
+                g_alpha=g_alpha,
+                cch_a=cch_a,
+                cch_b=cch_b,
+                cch_s=cch_s,
+                m_prior=mp_c,
+                mp_a=mp_a,
+                mp_b=mp_b,
+                mp_prob=mp_prob,
+                mp_u=mp_u,
+                mp_lam=mp_lam,
+                exact_max_p=exact_max_p,
+                mcmc_iters=mcmc_iters,
+                seed_val=secrets.randbelow(2**31),
+            )
+    else:
+        bas_res = _bas_glm_exact_step(
+            y01=y01,
+            X_full=dm.X,
+            w_vec=w_vec,
+            pred_names=disp_names[1:],
+            include_always=include_always,
+            groups=groups,
+            parents=parents,
+            prior_coef=pr_c,
+            g_prior_type=g_prior_type,
+            g_alpha=g_alpha,
+            cch_a=cch_a,
+            cch_b=cch_b,
+            cch_s=cch_s,
+            m_prior=mp_c,
+            mp_a=mp_a,
+            mp_b=mp_b,
+            mp_prob=mp_prob,
+            mp_u=mp_u,
+            mp_lam=mp_lam,
+        )
 
     is_ic = opts.priorRegressionCoefficients in ("aic", "bic")
     cond_data = _bas_cond_step(
