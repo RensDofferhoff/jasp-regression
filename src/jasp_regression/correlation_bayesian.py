@@ -82,8 +82,8 @@ class CorrelationBayesianOptions(BaseModel):
             if fv is not None:
                 out["ciLevel"] = fv / 100.0 if 1.0 < fv <= 100.0 else fv
         if "priorWidth" in out:
-            fv = coerce_float(out["priorWidth"], 1.0)
-            out["priorWidth"] = max(0.003, float(fv)) if fv is not None else 1.0
+            fv = jasp.parse_formula_num(out["priorWidth"], 1.0, "priorWidth")
+            out["priorWidth"] = max(0.003, float(fv))
         for k in ("seed", "plotWidth", "plotHeight"):
             if k in out:
                 fv = coerce_float(out[k])
