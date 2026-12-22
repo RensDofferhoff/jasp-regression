@@ -1675,14 +1675,19 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
 
     if opts.residualHistogramPlot:
         if opts.residualHistogramStandardizedPlot:
-            res_raw = final["residuals"]
-            sd_res = float(np.std(res_raw, ddof=1)) if len(res_raw) > 1 else float("nan")
-            vals = res_raw / sd_res if math.isfinite(sd_res) and sd_res > 0.0 else final["rstandard"]
+            vals = final["rstandard"]
             lbl = "Standardized Residuals"
         else:
             vals = final["residuals"]
             lbl = "Residuals"
-        plt = jg.histogram(vals, show_density_curve=True, x_label=lbl, width=440, height=300)
+        vals_fin = np.asarray(vals, dtype=np.float64)
+        vals_fin = vals_fin[np.isfinite(vals_fin)]
+        hist_edges = (
+            jg.histogram_bin_edges(vals_fin, bin_width_type="sturges")[0]
+            if len(vals_fin) >= 2 and float(np.std(vals_fin, ddof=1)) > 0.0
+            else None
+        )
+        plt = jg.histogram(vals, bin_edges=hist_edges, show_density_curve=True, x_label=lbl, width=440, height=300)
         report.plot("residualHistogramPlot", f"Histogram of {lbl}", plt, width=440, height=300)
 
     if opts.residualQqPlot:

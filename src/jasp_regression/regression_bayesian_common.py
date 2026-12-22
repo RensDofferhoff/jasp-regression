@@ -182,6 +182,7 @@ def _bas_cond_step(
     coefficients: list[dict[str, Any]],
     is_logistic: bool,
     is_ic: bool = False,
+    is_exact: bool = True,
 ) -> dict[str, Any]:
     """Compute per-model conditional parameter moments, predictions, and BMA/selected residuals."""
     n = len(y_vec)
@@ -205,7 +206,8 @@ def _bas_cond_step(
     prior_probs = np.array([float(m["prior_prob"]) for m in models], dtype=np.float64)
     s_pr = float(np.sum(prior_probs))
     if s_pr > 0.0:
-        prior_probs = prior_probs / s_pr
+        if is_exact:
+            prior_probs = prior_probs / s_pr
     else:
         prior_probs = np.full(n_models, 1.0 / max(n_models, 1), dtype=np.float64)
 
@@ -634,32 +636,79 @@ def emit_bas_report(
             model_labels.append(" + ".join(disp_names[k] for k in inc))
 
     ord_idx = np.argsort(post_probs)[::-1].tolist()
+    log_marg = np.array([float(m.get("log_marg", float("nan"))) for m in models], dtype=np.float64)
+    bf_m = np.array([float(m["bf_m"]) for m in models], dtype=np.float64)
+    unvisited_null_row: dict[str, Any] | None = None
+
     if opts.bayesFactorOrder == "nullModelTop":
-        sizes = np.sum(which_mat, axis=1)
-        null_idx = int(np.argmin(sizes))
-        ord_idx = [null_idx] + [i for i in ord_idx if i != null_idx]
-        ref_idx = null_idx
+        free_cols = [k for k in range(1, p_tot) if not nuis_flags[k]]
+        null_matches = [
+            i for i in range(n_models) if all(which_mat[i, k] == 0 for k in free_cols)
+        ]
+        if null_matches:
+            null_idx = null_matches[0]
+            ord_idx = [null_idx] + [i for i in ord_idx if i != null_idx]
+            ref_idx = null_idx
+            if np.all(np.isfinite(log_marg)):
+                log_bf_ref = log_marg - log_marg[ref_idx]
+            else:
+                log_odds = np.log(np.maximum(post_probs, 1e-300)) - np.log(np.maximum(prior_probs, 1e-300))
+                log_bf_ref = log_odds - log_odds[ref_idx]
+        else:
+            # MC3 never visited the true Null model (intercept + nuisance): compare against the
+            # true Null model evaluated in Rust (`null_log_marg`, `null_prior_prob`, `null_fit_stat`)
+            # and prepend it as the BF=1 reference row rather than promoting argmin(sizes).
+            null_lm = float(bas_res.get("null_log_marg", float("nan")))
+            if not math.isfinite(null_lm):
+                for m in models:
+                    lm_v = float(m.get("log_marg", float("nan")))
+                    bf10_v = float(m.get("bf10", float("nan")))
+                    if math.isfinite(lm_v) and math.isfinite(bf10_v) and bf10_v > 0.0:
+                        null_lm = lm_v - math.log(bf10_v)
+                        break
+            if math.isfinite(null_lm) and np.all(np.isfinite(log_marg)):
+                log_bf_ref = log_marg - null_lm
+            else:
+                log_bf_ref = np.array(
+                    [
+                        math.log(float(m["bf10"]))
+                        if math.isfinite(float(m.get("bf10", float("nan")))) and float(m["bf10"]) > 0.0
+                        else float("nan")
+                        for m in models
+                    ],
+                    dtype=np.float64,
+                )
+            null_pr = float(bas_res.get("null_prior_prob", float("nan")))
+            null_fs = float(bas_res.get("null_fit_stat", 0.0))
+            null_r2 = max(0.0, 1.0 - null_fs / d0) if is_logistic else null_fs
+            unvisited_null_row = {
+                "Models": "Null model (incl. nuisance)" if has_any_nuis else "Null model",
+                "priorProbModel": null_pr,
+                "postProbModel": 0.0,
+                "BFM": 0.0,
+                "BF": _format_bf(1.0, opts.bayesFactorType, log_bf=0.0),
+                "R2": float(null_r2),
+            }
     else:
         ref_idx = ord_idx[0]
-
-    # Log Bayes Factor vs reference model = (log P(M|data) - log P(M)) - (log P(M_ref|data) - log P(M_ref))
-    log_marg = np.array([float(m.get("log_marg", float("nan"))) for m in models], dtype=np.float64)
-    if np.all(np.isfinite(log_marg)):
-        log_bf_ref = log_marg - log_marg[ref_idx]
-    else:
-        log_odds = np.log(np.maximum(post_probs, 1e-300)) - np.log(np.maximum(prior_probs, 1e-300))
-        log_bf_ref = log_odds - log_odds[ref_idx]
-
-    bf_m = np.array([float(m["bf_m"]) for m in models], dtype=np.float64)
+        # Log Bayes Factor vs reference model = (log P(M|data) - log P(M)) - (log P(M_ref|data) - log P(M_ref))
+        if np.all(np.isfinite(log_marg)):
+            log_bf_ref = log_marg - log_marg[ref_idx]
+        else:
+            log_odds = np.log(np.maximum(post_probs, 1e-300)) - np.log(np.maximum(prior_probs, 1e-300))
+            log_bf_ref = log_odds - log_odds[ref_idx]
 
     if opts.modelsShown == "limited":
-        shown_idx = ord_idx[: max(int(opts.numModelsShown), 1)]
+        max_rows = max(int(opts.numModelsShown), 1)
+        shown_idx = ord_idx[: max(max_rows - (1 if unvisited_null_row is not None else 0), 0)]
     else:
         shown_idx = ord_idx
 
     # 1. Model Comparison Table
     bf_lbl = _bf_header(opts.bayesFactorType)
     mc_rows: list[dict[str, Any]] = []
+    if unvisited_null_row is not None:
+        mc_rows.append(unvisited_null_row)
     for m_idx in shown_idx:
         m = models[m_idx]
         r2_v = max(0.0, 1.0 - float(m["fit_stat"]) / d0) if is_logistic else float(m["fit_stat"])
@@ -710,6 +759,14 @@ def emit_bas_report(
         log_post_m = np.where(post_probs > 0.0, np.log(np.maximum(post_probs, 1e-300)), -np.inf)
 
     if opts.effectsType == "matchedModels":
+        is_exact = bool(bas_res.get("exact", True))
+        rust_coeffs = bas_res.get("coefficients") or []
+        exact_prior_incl_full: np.ndarray | None = None
+        if not is_exact and len(rust_coeffs) == p_tot and all("p_incl" in c for c in rust_coeffs):
+            exact_prior_incl_full = np.array(
+                [1.0 if (k == 0 or nuis_flags[k]) else float(rust_coeffs[k]["p_incl"]) for k in range(p_tot)],
+                dtype=np.float64,
+            )
         if groups is not None and any(len(g) > 1 for g in groups):
             rep_cols = [0] + [g[0] + 1 for g in groups]
             sub_inc = matched_inclusion_bfs(
@@ -718,6 +775,9 @@ def emit_bas_report(
                 which_mat[:, rep_cols],
                 log_post_probs=log_post_m,
                 log_prior_probs=log_prior_m,
+                exact_prior_incl=(
+                    exact_prior_incl_full[rep_cols] if exact_prior_incl_full is not None else None
+                ),
             )
             inc_res = {key: np.ones(p_tot, dtype=np.float64) for key in sub_inc}
             inc_res["p_excl_prior"] = np.zeros(p_tot, dtype=np.float64)
@@ -735,6 +795,7 @@ def emit_bas_report(
                 which_mat,
                 log_post_probs=log_post_m,
                 log_prior_probs=log_prior_m,
+                exact_prior_incl=exact_prior_incl_full,
             )
         for k in range(p_tot):
             if k == 0 or nuis_flags[k]:

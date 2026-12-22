@@ -1341,7 +1341,20 @@ def scatter_with_fit(
         main_chart = alt.vconcat(hdr, main_chart, spacing=4)
 
     if show_density and len(xc) >= 3:
-        hx = jg.histogram(xc, show_density_curve=True, x_label=x_label, y_label="Density", width=width, height=85)
+        edges_x = (
+            jg.histogram_bin_edges(xc, bin_width_type="sturges")[0]
+            if len(xc) >= 2 and float(np.std(xc, ddof=1)) > 0.0
+            else None
+        )
+        hx = jg.histogram(
+            xc,
+            bin_edges=edges_x,
+            show_density_curve=True,
+            x_label=x_label,
+            y_label="Density",
+            width=width,
+            height=85,
+        )
         return alt.vconcat(hx, main_chart, spacing=6)
 
     return main_chart
@@ -1405,9 +1418,15 @@ def correlation_matrix_grid(
                 if use_ranks and len(vals) > 0:
                     vals = stats.rankdata(vals, method="average")
                 if show_density and len(vals) >= 3 and float(np.ptp(vals)) > 0.0:
+                    edges_i = (
+                        jg.histogram_bin_edges(vals, bin_width_type="sturges")[0]
+                        if len(vals) >= 2 and float(np.std(vals, ddof=1)) > 0.0
+                        else None
+                    )
                     hcells.append(
                         jg.histogram(
                             vals,
+                            bin_edges=edges_i,
                             show_density_curve=True,
                             x_label=labels[i] if i == max_p - 1 else "",
                             y_label="Density" if j == 0 else "",

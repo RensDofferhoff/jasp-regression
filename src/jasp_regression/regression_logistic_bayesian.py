@@ -467,6 +467,7 @@ def RegressionLogisticBayesian(data: jasp.Dataset, opts: RegressionLogisticBayes
         coefficients=bas_res["coefficients"],
         is_logistic=True,
         is_ic=is_ic,
+        is_exact=bool(bas_res.get("exact", True)),
     )
 
     cov_data = {

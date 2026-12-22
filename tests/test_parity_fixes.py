@@ -962,3 +962,80 @@ def test_reg_py_p2_1_logistic_roc_and_pr_use_exact_unique_thresholds(tmp_path: P
         spec = res.plot(plot_id).spec
         ds_sizes = [len(v) for v in (spec.get("datasets") or {}).values() if isinstance(v, list)]
         assert max(ds_sizes) >= 50, f"{plot_id} has too few vertices ({ds_sizes}); expected exact unique thresholds"
+
+
+def test_reg_py_p0_mcmc_matched_inclusion_bf_m_odds_and_true_null_top(tmp_path: Path) -> None:
+    """P0 regression test (blin_collinear_hyperg_mcmc): MCMC matchedModels + nullModelTop + BF01.
+
+    Verifies:
+    1. When MC3 never visits the Null model, `nullModelTop` prepends the true Null model (`BF=1`, `R2=0`)
+       and compares all visited models against the true Null (`null_log_marg`), never promoting `argmin(sizes)`.
+    2. `P(M)` stays unrenormalized in MCMC mode so `BF_M == [P(M|data)/(1-P(M|data))] / [P(M)/(1-P(M))]`.
+    3. For non-forced predictors with 0 visited Hamming-1 matched pairs (`P(incl|data) == 1.0`),
+       `P(incl) + P(excl) == 1.0` uses the full-space marginal prior (0.5 / 0.5) and `BF_excl != 1.0` (`0.0`).
+    """
+    rng = np.random.default_rng(123)
+    n = 120
+    x_a = rng.normal(0.0, 1.0, size=n)
+    x_b = 0.8 * x_a + rng.normal(0.0, 0.6, size=n)
+    x_c = rng.normal(0.0, 1.0, size=n)
+    y_out = 5.0 + 1.2 * x_a - 0.5 * x_b + 0.9 * x_c + rng.normal(0.0, 0.5, size=n)
+    df = pl.DataFrame({"y_out": y_out, "x_a": x_a, "x_b": x_b, "x_c": x_c})
+
+    res = jt.run(
+        RegressionLinearBayesian,
+        df,
+        {
+            "dependent": "y_out",
+            "covariates": ["x_a", "x_b", "x_c"],
+            "modelTerms": [
+                {"components": "x_a", "isNuisance": False},
+                {"components": "x_b", "isNuisance": False},
+                {"components": "x_c", "isNuisance": False},
+            ],
+            "priorRegressionCoefficients": "hyperG",
+            "hyperGAlpha": 3.0,
+            "modelPrior": "uniform",
+            "samplingMethod": "mcmc",
+            "samples": 500,
+            "setSeed": True,
+            "seed": 42,
+            "effectsType": "matchedModels",
+            "bayesFactorType": "BF01",
+            "bayesFactorOrder": "nullModelTop",
+            "posteriorSummaryTable": True,
+        },
+        tmp_path=tmp_path / "blin_mcmc_matched_null_top",
+    )
+
+    mc_rows = res.table("modelComparisonTable").rows
+    assert mc_rows[0]["Models"] == "Null model"
+    assert math.isclose(float(mc_rows[0]["BF"]), 1.0, rel_tol=1e-12)
+    assert math.isclose(float(mc_rows[0]["R2"]), 0.0, abs_tol=1e-12)
+    assert math.isclose(float(mc_rows[0]["priorProbModel"]), 0.125, rel_tol=1e-12)
+
+    for row in mc_rows[1:]:
+        pm = float(row["priorProbModel"])
+        pom = float(row["postProbModel"])
+        bfm = float(row["BFM"])
+        bf01 = float(row["BF"])
+        assert math.isclose(pm, 0.125, rel_tol=1e-12), f"MCMC P(M) must not renormalize: got {pm}"
+        if 0.0 < pom < 1.0:
+            expected_bfm = (pom / (1.0 - pom)) / (pm / (1.0 - pm))
+            assert math.isclose(bfm, expected_bfm, rel_tol=1e-6), f"BF_M odds mismatch: {bfm} vs {expected_bfm}"
+        assert bf01 < 1e-10, f"Model {row['Models']} BF01 vs true Null should be tiny, got {bf01}"
+
+    ps_rows = {r["coefficient"]: r for r in res.table("postSumTable").rows}
+    for name in ("x_a", "x_b", "x_c"):
+        r = ps_rows[name]
+        p_in_pr = float(r["pInclprior"])
+        p_ex_pr = float(r["pExclprior"])
+        p_in = float(r["pIncl"])
+        p_ex = float(r["pExcl"])
+        bf_excl = float(r["BFincl"])
+        assert math.isclose(p_in_pr + p_ex_pr, 1.0, abs_tol=1e-12)
+        assert math.isclose(p_in_pr, 0.5, rel_tol=1e-12)
+        assert math.isclose(p_in + p_ex, 1.0, abs_tol=1e-12)
+        if p_in >= 1.0 - 1e-12:
+            assert bf_excl == 0.0 and bf_excl != 1.0, f"{name} with P(incl|data)=1 must not emit BF_excl=1.0"
+
