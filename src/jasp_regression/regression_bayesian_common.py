@@ -12,6 +12,7 @@ import polars as pl
 from scipy import optimize, special, stats
 
 import jasp
+import jasp_bayes as jbayes
 import jasp_graphs as jg
 
 from ._common import DesignMatrix, matched_inclusion_bfs
@@ -161,39 +162,15 @@ def _fit_single_model_pred(
 
 
 def _format_bf(bf10: float, bf_type: str, *, log_bf: float | None = None) -> float:
-    if bf_type == "LogBF10":
-        if log_bf is not None and math.isfinite(log_bf):
-            return float(log_bf)
-        return math.log(bf10) if math.isfinite(bf10) and bf10 > 0.0 else float("nan")
-    if bf_type == "BF01":
-        if log_bf is not None and math.isfinite(log_bf):
-            try:
-                return math.exp(-log_bf)
-            except OverflowError:
-                return float("inf") if log_bf < 0 else 0.0
-        return (1.0 / bf10) if math.isfinite(bf10) and bf10 > 0.0 else float("nan")
-    if log_bf is not None and math.isfinite(log_bf):
-        try:
-            return math.exp(log_bf)
-        except OverflowError:
-            return float("inf") if log_bf > 0 else 0.0
-    return float(bf10)
+    return jbayes.recode_bf(bf10, bf_type, log_bf10=log_bf)
 
 
 def _bf_header(bf_type: str) -> str:
-    if bf_type == "BF01":
-        return "BF\u2080\u2081"
-    if bf_type == "LogBF10":
-        return "log(BF\u2081\u2080)"
-    return "BF\u2081\u2080"
+    return jbayes.bf_header(bf_type)
 
 
 def _bf_incl_header(bf_type: str) -> str:
-    if bf_type == "BF01":
-        return "BF\u2091\u2093\u1d9c\u2097"
-    if bf_type == "LogBF10":
-        return "log(BF\u1d62\u2099\u1d9c\u2097)"
-    return "BF\u1d62\u2099\u1d9c\u2097"
+    return jbayes.bf_incl_header(bf_type)
 
 
 @jasp.step(cache="auto")
@@ -240,9 +217,23 @@ def _bas_cond_step(
     mpm_matches = np.where(np.all(which_mat == mpm_mask[None, :], axis=1))[0]
     mpm_idx = int(mpm_matches[0]) if len(mpm_matches) > 0 else None
 
-    # Sort top models for per-model conditional fit and always include best/complex/mpm
+    # Select models for per-model prediction variance & logistic averaging by cumulative mass
+    # (>= 99.99%, up to 4,096 models — no arbitrary 256-model cutoff!) plus best/complex/mpm.
     ord_desc = np.argsort(post_probs)[::-1]
-    keep_list = list(dict.fromkeys([int(i) for i in ord_desc[: min(n_models, 256)]] + [best_idx, complex_idx] + ([mpm_idx] if mpm_idx is not None else [])))
+    pred_keep: list[int] = []
+    cum_p = 0.0
+    max_pred_models = min(n_models, 4096)
+    for raw_i in ord_desc:
+        idx_i = int(raw_i)
+        if len(pred_keep) >= max_pred_models:
+            break
+        pred_keep.append(idx_i)
+        cum_p += float(post_probs[idx_i])
+        if cum_p >= 1.0 - 1e-4 and float(post_probs[idx_i]) < 1e-6:
+            break
+    keep_list = list(
+        dict.fromkeys(pred_keep + [best_idx, complex_idx] + ([mpm_idx] if mpm_idx is not None else []))
+    )
 
     cond_means = np.zeros((n_models, p_tot), dtype=np.float64)
     cond_sds = np.zeros((n_models, p_tot), dtype=np.float64)
@@ -251,6 +242,25 @@ def _bas_cond_step(
     fitted_bma = np.zeros(n, dtype=np.float64)
     var_fit_bma = np.zeros(n, dtype=np.float64)
     var_resid_bma = 0.0
+
+    # Populate ALL n_models conditional moments directly from Rust core when available
+    # so non-default CI levels (e.g. 90%, 94.99%, 99%) always integrate the EXACT full model set!
+    has_rust_cond = (
+        n_models > 0
+        and isinstance(models[0].get("cond_mean"), (list, tuple, np.ndarray))
+        and len(models[0]["cond_mean"]) == p_tot
+        and isinstance(models[0].get("cond_sd"), (list, tuple, np.ndarray))
+        and len(models[0]["cond_sd"]) == p_tot
+    )
+    if has_rust_cond:
+        for m_idx, m in enumerate(models):
+            cond_means[m_idx, :] = m["cond_mean"]
+            cond_sds[m_idx, :] = m["cond_sd"]
+            df_r = float(m.get("df_resid", max(n - 1 - len(m["predictors"]), 1)))
+            if not math.isfinite(df_r) or df_r <= 0.0:
+                df_r = float(max(n - 1 - len(m["predictors"]), 1))
+            model_dfs_resid[m_idx] = df_r
+            model_dfs_bas[m_idx] = df_r if is_ic else float(max(n - 1, 1))
 
     w_safe = np.ones(n, dtype=np.float64) if w_vec is None else np.asarray(w_vec, dtype=np.float64)
     sum_w = max(float(np.sum(w_safe)), 1e-12)
@@ -268,15 +278,17 @@ def _bas_cond_step(
         shrink = max(min(shrink, 1.0), 0.0)
         k_m = len(cols)
         df_resid = max(n - k_m, 1)
-        model_dfs_resid[m_idx] = float(df_resid)
-        model_dfs_bas[m_idx] = float(df_resid if is_ic else max(n - 1, 1))
+        if not has_rust_cond:
+            model_dfs_resid[m_idx] = float(df_resid)
+            model_dfs_bas[m_idx] = float(df_resid if is_ic else max(n - 1, 1))
 
         cm_m, cs_m, pred_m, var_m, s2_m = _fit_single_model_pred(
             X_full, y_vec, w_safe, sum_w, y_bar, cols, shrink, is_logistic, is_ic
         )
-        for loc_i, glob_i in enumerate(cols):
-            cond_means[m_idx, glob_i] = float(cm_m[loc_i])
-            cond_sds[m_idx, glob_i] = float(cs_m[loc_i])
+        if not has_rust_cond:
+            for loc_i, glob_i in enumerate(cols):
+                cond_means[m_idx, glob_i] = float(cm_m[loc_i])
+                cond_sds[m_idx, glob_i] = float(cs_m[loc_i])
         per_model_pred[m_idx] = (pred_m, var_m, s2_m)
 
         pm = float(post_probs[m_idx])
@@ -285,6 +297,20 @@ def _bas_cond_step(
 
     if weight_used > 0.0 and abs(weight_used - 1.0) > 1e-9:
         fitted_bma /= weight_used
+
+    bma_means = np.array([float(c["post_mean"]) for c in coefficients], dtype=np.float64)
+    bma_sds = np.array([float(c["post_sd"]) for c in coefficients], dtype=np.float64)
+    bma_ci_lo = np.array([float(c["ci_lower"]) for c in coefficients], dtype=np.float64)
+    bma_ci_hi = np.array([float(c["ci_upper"]) for c in coefficients], dtype=np.float64)
+
+    # For linear regression, BMA expectation is strictly linear: y_hat_BMA = y_bar + (X - X_bar) @ beta_BMA
+    # across 100% of models (zero truncation error regardless of how spread out posterior mass is!).
+    if not is_logistic and len(bma_means) == p_tot:
+        if p_tot > 1:
+            x_means_all = np.sum(w_safe[:, None] * X_full[:, 1:], axis=0) / sum_w
+            fitted_bma = y_bar + (X_full[:, 1:] - x_means_all[None, :]) @ bma_means[1:]
+        else:
+            fitted_bma = np.full(n, y_bar, dtype=np.float64)
 
     for m_idx, (pred_m, var_m, s2_m) in per_model_pred.items():
         pm = float(post_probs[m_idx]) / max(weight_used, 1e-12)
@@ -326,11 +352,6 @@ def _bas_cond_step(
         "complex": _sel_triplet(*per_model_pred[complex_idx]),
         "median": mpm_triplet,
     }
-
-    bma_means = np.array([float(c["post_mean"]) for c in coefficients], dtype=np.float64)
-    bma_sds = np.array([float(c["post_sd"]) for c in coefficients], dtype=np.float64)
-    bma_ci_lo = np.array([float(c["ci_lower"]) for c in coefficients], dtype=np.float64)
-    bma_ci_hi = np.array([float(c["ci_upper"]) for c in coefficients], dtype=np.float64)
 
     if is_logistic:
         p0_int = min(max(y_bar, 1e-15), 1.0 - 1e-15)
@@ -417,24 +438,37 @@ def _mixture_ci(
     def _find_q(target: float) -> float:
         if w_spike > 0.0 and c0 <= target <= c0 + w_spike:
             return 0.0
-        lo = float(np.min(m_z - 6.0 * s_z)) - 1e-3
-        hi = float(np.max(m_z + 6.0 * s_z)) + 1e-3
+        # Solve smooth continuous equation `_cdf_cont(x) == cont_target` with zero jump at x = 0
+        if w_spike > 0.0:
+            if target < c0:
+                cont_target = target
+                lo = float(np.min(m_z - 6.0 * s_z)) - 1e-3
+                hi = 0.0
+            else:
+                cont_target = target - w_spike
+                lo = 0.0
+                hi = float(np.max(m_z + 6.0 * s_z)) + 1e-3
+        else:
+            cont_target = target
+            lo = float(np.min(m_z - 6.0 * s_z)) - 1e-3
+            hi = float(np.max(m_z + 6.0 * s_z)) + 1e-3
+
         span = max(hi - lo, 1.0)
         for _ in range(25):
-            if _cdf(lo) <= target:
+            if _cdf_cont(lo) <= cont_target:
                 break
             lo -= span
             span *= 1.5
         span = max(hi - lo, 1.0)
         for _ in range(25):
-            if _cdf(hi) >= target:
+            if _cdf_cont(hi) >= cont_target:
                 break
             hi += span
             span *= 1.5
         if lo >= hi:
             return 0.0
         try:
-            return float(optimize.brentq(lambda v: _cdf(v) - target, lo, hi, xtol=1e-8))
+            return float(optimize.brentq(lambda v: _cdf_cont(v) - cont_target, lo, hi, xtol=1e-10))
         except Exception:
             return 0.0
 
@@ -662,20 +696,46 @@ def emit_bas_report(
         ci_level=float(opts.posteriorSummaryPlotCiLevel),
     )
 
+    # Build exact log-space prior & posterior probabilities for cancellation-free inclusion BFs
+    raw_prior_arr = np.array([float(m["prior_prob"]) for m in models], dtype=np.float64)
+    log_prior_m = np.where(raw_prior_arr > 0.0, np.log(np.maximum(raw_prior_arr, 1e-300)), -np.inf)
+    if bool(bas_res.get("exact", True)) and np.all(np.isfinite(log_marg)):
+        lp_unnorm = log_marg + log_prior_m
+        fin_lp = lp_unnorm[np.isfinite(lp_unnorm)]
+        if fin_lp.size > 0:
+            log_post_m = lp_unnorm - float(special.logsumexp(fin_lp))
+        else:
+            log_post_m = np.where(post_probs > 0.0, np.log(np.maximum(post_probs, 1e-300)), -np.inf)
+    else:
+        log_post_m = np.where(post_probs > 0.0, np.log(np.maximum(post_probs, 1e-300)), -np.inf)
+
     if opts.effectsType == "matchedModels":
         if groups is not None and any(len(g) > 1 for g in groups):
             rep_cols = [0] + [g[0] + 1 for g in groups]
-            sub_inc = matched_inclusion_bfs(post_probs, prior_probs, which_mat[:, rep_cols])
+            sub_inc = matched_inclusion_bfs(
+                post_probs,
+                prior_probs,
+                which_mat[:, rep_cols],
+                log_post_probs=log_post_m,
+                log_prior_probs=log_prior_m,
+            )
             inc_res = {key: np.ones(p_tot, dtype=np.float64) for key in sub_inc}
             inc_res["p_excl_prior"] = np.zeros(p_tot, dtype=np.float64)
             inc_res["p_excl"] = np.zeros(p_tot, dtype=np.float64)
+            inc_res["log_bf_incl"] = np.zeros(p_tot, dtype=np.float64)
             for g_i, g in enumerate(groups, start=1):
                 for c in g:
                     col_k = c + 1
                     for key in inc_res:
                         inc_res[key][col_k] = sub_inc[key][g_i]
         else:
-            inc_res = matched_inclusion_bfs(post_probs, prior_probs, which_mat)
+            inc_res = matched_inclusion_bfs(
+                post_probs,
+                prior_probs,
+                which_mat,
+                log_post_probs=log_post_m,
+                log_prior_probs=log_prior_m,
+            )
         for k in range(p_tot):
             if k == 0 or nuis_flags[k]:
                 inc_res["p_incl_prior"][k] = 1.0
@@ -683,30 +743,59 @@ def emit_bas_report(
                 inc_res["p_incl"][k] = 1.0
                 inc_res["p_excl"][k] = 0.0
                 inc_res["bf_incl"][k] = 1.0
+                inc_res["log_bf_incl"][k] = 0.0
     else:
-        p_incl_prior = prior_probs @ which_mat
-        p_incl = post_probs @ which_mat
-        p_excl_prior = 1.0 - p_incl_prior
-        p_excl = 1.0 - p_incl
-        bf_incl = np.where(
-            (p_incl_prior >= 1.0 - 1e-12) | (p_excl <= 1e-300),
-            1.0,
-            (p_incl / np.maximum(p_excl, 1e-300)) / (p_incl_prior / np.maximum(p_excl_prior, 1e-300)),
+        # Compute inclusion probabilities and BF_incl strictly in log-space (no `1 - p` cancellation!).
+        # Prefer exact Rust core coefficients (which use full-space priors in MCMC mode + exact log-space sums).
+        rust_coeffs = bas_res.get("coefficients") or []
+        use_rust_coeffs = len(rust_coeffs) == p_tot and all(
+            "p_incl" in c and "p_incl_given_data" in c and "bf_incl" in c for c in rust_coeffs
         )
-        for k in range(p_tot):
-            if k == 0 or nuis_flags[k]:
-                p_incl_prior[k] = 1.0
-                p_excl_prior[k] = 0.0
-                p_incl[k] = 1.0
-                p_excl[k] = 0.0
-                bf_incl[k] = 1.0
-        inc_res = {
-            "p_incl_prior": p_incl_prior,
-            "p_excl_prior": p_excl_prior,
-            "p_incl": p_incl,
-            "p_excl": p_excl,
-            "bf_incl": bf_incl,
-        }
+        forced_mask = [k == 0 or bool(nuis_flags[k]) for k in range(p_tot)]
+        if use_rust_coeffs:
+            p_incl_prior = np.zeros(p_tot, dtype=np.float64)
+            p_excl_prior = np.zeros(p_tot, dtype=np.float64)
+            p_incl = np.zeros(p_tot, dtype=np.float64)
+            p_excl = np.zeros(p_tot, dtype=np.float64)
+            bf_incl = np.ones(p_tot, dtype=np.float64)
+            log_bf_incl = np.zeros(p_tot, dtype=np.float64)
+            for k in range(p_tot):
+                if forced_mask[k]:
+                    p_incl_prior[k] = 1.0
+                    p_incl[k] = 1.0
+                    continue
+                c = rust_coeffs[k]
+                p_incl_prior[k] = float(c["p_incl"])
+                p_excl_prior[k] = max(0.0, 1.0 - p_incl_prior[k])
+                p_incl[k] = float(c["p_incl_given_data"])
+                p_excl[k] = max(0.0, 1.0 - p_incl[k])
+                bf_v = float(c["bf_incl"])
+                lbf_v = (
+                    float(c["log_bf_incl"])
+                    if "log_bf_incl" in c
+                    else (
+                        math.log(bf_v)
+                        if math.isfinite(bf_v) and bf_v > 0.0
+                        else (float("inf") if bf_v > 0 else float("-inf"))
+                    )
+                )
+                bf_incl[k] = bf_v
+                log_bf_incl[k] = lbf_v
+            inc_res = {
+                "p_incl_prior": p_incl_prior,
+                "p_excl_prior": p_excl_prior,
+                "p_incl": p_incl,
+                "p_excl": p_excl,
+                "bf_incl": bf_incl,
+                "log_bf_incl": log_bf_incl,
+            }
+        else:
+            inc_res = jbayes.inclusion_bfs(
+                which_mat,
+                log_post_probs=log_post_m,
+                log_prior_probs=log_prior_m,
+                forced_mask=forced_mask,
+            )
 
     ci_pct = f"{opts.posteriorSummaryPlotCiLevel * 100:g}"
     ci_over = f"{ci_pct}% Credible Interval"
@@ -718,7 +807,11 @@ def emit_bas_report(
                 "pExclprior": float(inc_res["p_excl_prior"][k]),
                 "pIncl": float(inc_res["p_incl"][k]),
                 "pExcl": float(inc_res["p_excl"][k]),
-                "BFincl": _format_bf(float(inc_res["bf_incl"][k]), opts.bayesFactorType),
+                "BFincl": _format_bf(
+                    float(inc_res["bf_incl"][k]),
+                    opts.bayesFactorType,
+                    log_bf=float(inc_res["log_bf_incl"][k]),
+                ),
                 "mean": float(sum_res["means"][k]),
                 "sd": float(sum_res["sds"][k]),
                 "lowerCri": float(sum_res["ci_lo"][k]),

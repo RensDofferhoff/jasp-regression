@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from scipy import special, stats
 
 import jasp
+import jasp_bayes as jbayes
 import jasp_graphs as jg
 import jaspbayes_rs as jb
 
@@ -93,33 +94,17 @@ class CorrelationBayesianOptions(BaseModel):
 
 
 def _alt_to_rs(alt: Literal["twoSided", "greater", "less"]) -> str:
-    return {"twoSided": "two-sided", "greater": "greater", "less": "less"}[alt]
+    return jbayes.normalize_hypothesis(alt)
 
 
 def _bf_header_label(bf_type: str) -> str:
-    if bf_type == "BF01":
-        return "BF\u2080\u2081"
     if bf_type == "LogBF10":
         return "Log(BF\u2081\u2080)"
-    return "BF\u2081\u2080"
+    return jbayes.bf_header(bf_type)
 
 
 def _format_bf(bf10: float, log_bf10: float, bf_type: str) -> float:
-    if bf_type == "LogBF10":
-        return float(log_bf10) if math.isfinite(log_bf10) else float("nan")
-    if bf_type == "BF01":
-        if not math.isfinite(log_bf10):
-            return float("nan")
-        try:
-            return float(math.exp(-log_bf10))
-        except OverflowError:
-            return float("inf") if log_bf10 < 0 else 0.0
-    if not math.isfinite(log_bf10):
-        return float(bf10)
-    try:
-        return float(math.exp(log_bf10))
-    except OverflowError:
-        return float("inf") if log_bf10 > 0 else 0.0
+    return jbayes.recode_bf(bf10, bf_type, log_bf10=log_bf10)
 
 
 def _support_flag(bf10: float) -> str:
@@ -330,12 +315,7 @@ def _bcor_post_curve_step(
 
 
 def _make_rob_kappas(n_k: int) -> np.ndarray:
-    # Match Classic JASP bstats:::makeKappas(n_k): quadratic spacing near 0 -> 2.0,
-    # with exact point-null limit BF10 = 1.0 at the first two boundary points near kappa = 0.
-    kappas = np.sin(np.linspace(1.5 * math.pi, 2.0 * math.pi, n_k)) + 1.0
-    kappas[0] = kappas[1] / 10.0
-    kappas[-1] = 1.0
-    return 2.0 * kappas
+    return jbayes.make_correlation_kappa_grid(n_k)
 
 
 @jasp.step(cache="auto")
@@ -345,21 +325,14 @@ def _bcor_rob_det_step(
     method: str,
     alternative: Literal["twoSided", "greater", "less"],
 ) -> dict[str, Any]:
-    """Deterministic BF robustness curve for Pearson/Kendall (no seed, decoupled from post/seq)."""
+    """Parallel Rust BF robustness curve for Pearson/Kendall (no seed, decoupled from post/seq)."""
     alt_rs = _alt_to_rs(alternative)
     kappas = _make_rob_kappas(50)
-    bfs_r: list[float] = [1.0, 1.0]
-    lbfs_r: list[float] = [0.0, 0.0]
-    for kp in kappas[2:]:
-        jasp.check_cancelled()
-        if method == "pearson":
-            res = jb.pearson_bf_from_stat(stat_v, n, kappa=float(kp), alternative=alt_rs, ci_level=0.95)
-        else:
-            res = jb.kendall_bf_from_stat(stat_v, n, kappa=float(kp), alternative=alt_rs, ci_level=0.95)
-        bf_v = float(res["bf10"])
-        lbf_v = float(res["log_bf10"])
-        bfs_r.append(bf_v if math.isfinite(bf_v) else 1.0)
-        lbfs_r.append(lbf_v if math.isfinite(lbf_v) else 0.0)
+    grid_inner = kappas[2:].tolist()
+    batch_fn = jb.pearson_robustness_curve if method == "pearson" else jb.kendall_robustness_curve
+    res = batch_fn(stat_v, n, grid_inner, alternative=alt_rs)
+    bfs_r = [1.0, 1.0] + [float(v) if math.isfinite(float(v)) else 1.0 for v in res["bf10"]]
+    lbfs_r = [0.0, 0.0] + [float(v) if math.isfinite(float(v)) else 0.0 for v in res["log_bf10"]]
     return {"rscale": kappas.tolist(), "bf10": bfs_r, "log_bf10": lbfs_r}
 
 
@@ -371,13 +344,11 @@ def _bcor_rob_spearman_impl(
 ) -> dict[str, Any]:
     alt_rs = _alt_to_rs(alternative)
     kappas = _make_rob_kappas(15)
-    bfs_r: list[float] = [1.0, 1.0]
-    lbfs_r: list[float] = [0.0, 0.0]
     x_list = x.tolist()
     y_list = y.tolist()
-    for kp in kappas[2:]:
-        jasp.check_cancelled()
-        res = jb.spearman_bf(
+    rob = jbayes.run_robustness_bf(
+        kappas,
+        lambda kp: jb.spearman_bf(
             x_list,
             y_list,
             kappa=float(kp),
@@ -386,12 +357,12 @@ def _bcor_rob_spearman_impl(
             n_chains=2,
             ci_level=0.95,
             seed=int(seed_val),
-        )
-        bf_v = float(res["bf10"])
-        lbf_v = float(res["log_bf10"])
-        bfs_r.append(bf_v if math.isfinite(bf_v) else 1.0)
-        lbfs_r.append(lbf_v if math.isfinite(lbf_v) else 0.0)
-    return {"rscale": kappas.tolist(), "bf10": bfs_r, "log_bf10": lbfs_r}
+        ),
+        pad_initial_unit=2,
+        check_every=1,
+        on_error_bf=1.0,
+    )
+    return rob.to_dict("rscale")
 
 
 @jasp.step(cache="always")
@@ -412,33 +383,26 @@ def _bcor_seq_det_step(
     prior_width: float,
     alternative: Literal["twoSided", "greater", "less"],
 ) -> dict[str, Any] | None:
-    """Deterministic BF sequential curve for Pearson/Kendall (no seed, decoupled from post/rob)."""
+    """Parallel Rust BF sequential curve for Pearson/Kendall (no seed, decoupled from post/rob)."""
     n = len(x)
     if n < 3:
         return None
     alt_rs = _alt_to_rs(alternative)
-    seq_ns: list[int] = [1, 2]
-    seq_bfs: list[float] = [1.0, 1.0]
-    ns = list(range(3, n + 1)) if n <= 250 else sorted(set(list(range(3, 31)) + [int(round(v)) for v in np.linspace(31, n, 120)]))
-    for m_n in ns:
-        jasp.check_cancelled()
-        xs = x[:m_n]
-        ys = y[:m_n]
-        if float(np.std(xs, ddof=1)) <= 0.0 or float(np.std(ys, ddof=1)) <= 0.0:
-            seq_ns.append(m_n)
-            seq_bfs.append(1.0)
-            continue
-        try:
-            if method == "pearson":
-                res = jb.pearson_bf(xs.tolist(), ys.tolist(), kappa=prior_width, alternative=alt_rs, ci_level=0.95)
-            else:
-                res = jb.kendall_bf(xs.tolist(), ys.tolist(), kappa=prior_width, alternative=alt_rs, ci_level=0.95)
-            bf_v = float(res["bf10"])
-            seq_ns.append(m_n)
-            seq_bfs.append(bf_v if math.isfinite(bf_v) and bf_v > 0.0 else 1.0)
-        except Exception:
-            seq_ns.append(m_n)
-            seq_bfs.append(1.0)
+    checkpoints = jbayes.sequential_checkpoints(
+        n, min_n=3, max_points=250 if n <= 250 else 148, dense_prefix=28
+    )
+    batch_fn = jb.pearson_sequential if method == "pearson" else jb.kendall_sequential
+    res = batch_fn(
+        x.tolist(),
+        y.tolist(),
+        kappa=float(prior_width),
+        alternative=alt_rs,
+        checkpoints=checkpoints,
+    )
+    seq_ns = [1, 2] + [int(v) for v in res["n"]]
+    seq_bfs = [1.0, 1.0] + [
+        float(v) if (math.isfinite(float(v)) and float(v) > 0.0) else 1.0 for v in res["bf10"]
+    ]
     return {"n": seq_ns, "bf10": seq_bfs} if len(seq_ns) >= 3 else None
 
 
@@ -453,40 +417,33 @@ def _bcor_seq_spearman_impl(
     if n < 3:
         return None
     alt_rs = _alt_to_rs(alternative)
-    seq_ns: list[int] = [1, 2]
-    seq_bfs: list[float] = [1.0, 1.0]
-    if n >= 4:
-        ns = sorted(set(int(round(v)) for v in np.linspace(4, n, min(n - 3, 35))))
-        seq_ns.append(3)
-        seq_bfs.append(1.0)
-    else:
-        ns = []
-    for m_n in ns:
-        jasp.check_cancelled()
-        xs = x[:m_n]
-        ys = y[:m_n]
+
+    def _eval_prefix(m_n: int) -> dict[str, Any] | None:
+        xs, ys = x[:m_n], y[:m_n]
         if float(np.std(xs, ddof=1)) <= 0.0 or float(np.std(ys, ddof=1)) <= 0.0:
-            seq_ns.append(m_n)
-            seq_bfs.append(1.0)
-            continue
-        try:
-            res = jb.spearman_bf(
-                xs.tolist(),
-                ys.tolist(),
-                kappa=prior_width,
-                alternative=alt_rs,
-                n_samples=500,
-                n_chains=2,
-                ci_level=0.95,
-                seed=int(seed_val),
-            )
-            bf_v = float(res["bf10"])
-            seq_ns.append(m_n)
-            seq_bfs.append(bf_v if math.isfinite(bf_v) and bf_v > 0.0 else 1.0)
-        except Exception:
-            seq_ns.append(m_n)
-            seq_bfs.append(1.0)
-    return {"n": seq_ns, "bf10": seq_bfs} if len(seq_ns) >= 3 else None
+            return None
+        return jb.spearman_bf(
+            xs.tolist(),
+            ys.tolist(),
+            kappa=prior_width,
+            alternative=alt_rs,
+            n_samples=500,
+            n_chains=2,
+            ci_level=0.95,
+            seed=int(seed_val),
+        )
+
+    seq = jbayes.run_sequential_bf(
+        n,
+        _eval_prefix,
+        min_n=4,
+        max_points=35,
+        dense_prefix=0,
+        pad_prefix_bf=1.0,
+        check_every=1,
+        on_error_bf=1.0,
+    )
+    return {"n": seq.n, "bf10": seq.bf10} if len(seq.n) >= 3 else None
 
 
 @jasp.step(cache="always")
@@ -1004,9 +961,8 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
                         set_seed=opts.setSeed,
                         seed=opts.seed,
                     )
-                    rob_plt = jg.bf_robustness(
-                        rld["rscale"],
-                        rld["bf10"],
+                    rob_plt = jbayes.build_robustness_chart(
+                        rld,
                         user_rscale=prior_w,
                         user_bf10=float(bf_obj["bf10"]),
                         user_log_bf10=float(bf_obj["log_bf10"]),
@@ -1030,9 +986,8 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
                         seed=opts.seed,
                     )
                     if sld is not None:
-                        seq_plt = jg.bf_sequential(
-                            sld["n"],
-                            sld["bf10"],
+                        seq_plt = jbayes.build_sequential_chart(
+                            sld,
                             hypothesis=alt_hyp,
                             bf_type=opts.bayesFactorType,
                             show_pizza=opts.bfSequentialPlotAdditionalInfo,

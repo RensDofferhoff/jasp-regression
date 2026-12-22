@@ -9,6 +9,7 @@ description = "Classical & Bayesian Correlation, Linear Regression, Logistic Reg
 requires-python = ">=3.12"
 dependencies = [
     "altair>=5.4",
+    "jasp-bayes",
     "jasp-graphs",
     "jasp-sdk",
     "numpy>=2.0",

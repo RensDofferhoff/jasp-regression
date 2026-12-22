@@ -1264,60 +1264,8 @@ def p_adjust_multi(pvals: np.ndarray, method: str) -> np.ndarray:
     return np.clip(pvals, 0.0, 1.0)
 
 
-def matched_inclusion_bfs(
-    post_probs: np.ndarray,
-    prior_probs: np.ndarray,
-    which_mat: np.ndarray,
-) -> dict[str, np.ndarray]:
-    """Matched-model inclusion Bayes factor matching Classic `BANOVAcomputMatchedInclusion`."""
-    p = which_mat.shape[1]
-    out_prior = np.zeros(p, dtype=np.float64)
-    out_post = np.zeros(p, dtype=np.float64)
-    out_bf = np.zeros(p, dtype=np.float64)
-
-    for j in range(p):
-        col_j = which_mat[:, j] > 0
-        if np.all(col_j):
-            out_prior[j] = 1.0
-            out_post[j] = 1.0
-            out_bf[j] = 1.0
-            continue
-        other_cols = np.delete(which_mat, j, axis=1)
-        sigs = [tuple(row.tolist()) for row in other_cols]
-        sigs_in = {s for s, flag in zip(sigs, col_j) if flag}
-        sigs_out = {s for s, flag in zip(sigs, col_j) if not flag}
-        both = sigs_in & sigs_out
-        if not both:
-            pr_in = float(np.sum(prior_probs[col_j]))
-            po_in = float(np.sum(post_probs[col_j]))
-            pr_out = float(np.sum(prior_probs[~col_j]))
-            po_out = float(np.sum(post_probs[~col_j]))
-        else:
-            idx_in = np.array([flag and (s in both) for s, flag in zip(sigs, col_j)])
-            idx_out = np.array([(not flag) and (s in both) for s, flag in zip(sigs, col_j)])
-            pr_in = float(np.sum(prior_probs[idx_in]))
-            po_in = float(np.sum(post_probs[idx_in]))
-            pr_out = float(np.sum(prior_probs[idx_out]))
-            po_out = float(np.sum(post_probs[idx_out]))
-
-        pr_tot = pr_in + pr_out
-        po_tot = po_in + po_out
-        out_prior[j] = (pr_in / pr_tot) if pr_tot > 0.0 else 0.0
-        out_post[j] = (po_in / po_tot) if po_tot > 0.0 else 0.0
-        if pr_in > 0.0 and pr_out > 0.0 and po_out > 0.0:
-            out_bf[j] = (po_in / po_out) / (pr_in / pr_out)
-        elif pr_in > 0.0 and pr_out > 0.0 and po_in > 0.0:
-            out_bf[j] = float("inf")
-        else:
-            out_bf[j] = float("nan")
-
-    return {
-        "p_incl_prior": out_prior,
-        "p_excl_prior": 1.0 - out_prior,
-        "p_incl": out_post,
-        "p_excl": 1.0 - out_post,
-        "bf_incl": out_bf,
-    }
+# Re-export cross-module log-space `matched_inclusion_bfs` from `jasp_bayes`
+from jasp_bayes import matched_inclusion_bfs  # noqa: E402, F401
 
 
 def model_subscript_label(idx_1based: int, first_is_empty: bool) -> str:
