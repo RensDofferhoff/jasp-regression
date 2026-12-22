@@ -16,6 +16,12 @@ from scipy import integrate, optimize, special, stats
 
 import jasp
 import jasp_graphs as jg
+from jasp_stats import (
+    multivariate_shapiro,
+    p_adjust as p_adjust_multi,
+    royston_test,
+    vovk_sellke_mpr,
+)
 
 # ── QML Unwrapping & Coercion Helpers ─────────────────────────────────────────
 
@@ -512,17 +518,8 @@ def build_design_matrix(
 
 
 # ── Shared Classical Statistical Helpers ──────────────────────────────────────
-
-
-def vovk_sellke_mpr(p: float) -> float:
-    """Vovk-Sellke Maximum p-Ratio: 1 / (-e * p * ln(p)) for p < 1/e, else 1.0."""
-    if not math.isfinite(p) or p < 0.0:
-        return float("nan")
-    if p <= 0.0:
-        return float("inf")
-    if p >= 1.0 / math.e:
-        return 1.0
-    return 1.0 / (-math.e * p * math.log(p))
+# `vovk_sellke_mpr`, `multivariate_shapiro`, `royston_test`, and `p_adjust_multi`
+# are imported from `jasp_stats` above.
 
 
 def concordance_vector(x: np.ndarray, y: np.ndarray) -> np.ndarray:
@@ -958,76 +955,6 @@ def durbin_watson_stats(resid: np.ndarray, X: np.ndarray) -> tuple[float, float,
     return ac, dw, p_val
 
 
-def multivariate_shapiro(mat: np.ndarray) -> tuple[float, float]:
-    """Villasenor-Alva & Gonzalez-Estrada generalized Shapiro-Wilk test for MVN (`mvShapiroTest`)."""
-    mat = np.asarray(mat, dtype=np.float64)
-    mat = mat[np.all(np.isfinite(mat), axis=1)]
-    n, p = mat.shape
-    if p == 1:
-        if n < 3 or n > 5000 or float(np.std(mat[:, 0], ddof=1)) <= 0.0:
-            return float("nan"), float("nan")
-        res = stats.shapiro(mat[:, 0])
-        return float(res.statistic), float(res.pvalue)
-    if n < 12 or n > 5000 or p < 2:
-        return float("nan"), float("nan")
-    S = np.cov(mat, rowvar=False)
-    try:
-        evals, evecs = np.linalg.eigh(S)
-        if np.any(evals <= 1e-12):
-            return float("nan"), float("nan")
-        S_inv_sqrt = (evecs / np.sqrt(evals)) @ evecs.T
-        Z = (mat - np.mean(mat, axis=0)) @ S_inv_sqrt
-    except np.linalg.LinAlgError:
-        return float("nan"), float("nan")
-    ws = [float(stats.shapiro(Z[:, j]).statistic) for j in range(p)]
-    w_star = float(np.mean(ws))
-    # Villasenor-Alva & Gonzalez-Estrada (2009) shifted lognormal transform on W*
-    ln_n = math.log(n)
-    mu = -1.5861 - 0.31082 * ln_n - 0.083751 * ln_n ** 2 + 0.0038915 * ln_n ** 3
-    sd = math.exp(-0.4803 - 0.082676 * ln_n + 0.0030302 * ln_n ** 2)
-    sigma2 = math.log((p - 1.0 + math.exp(sd * sd)) / p)
-    mu1 = mu + 0.5 * (sd * sd) - 0.5 * sigma2
-    p_val = float(stats.norm.sf(math.log(max(1.0 - w_star, 1e-12)), loc=mu1, scale=math.sqrt(sigma2)))
-    return w_star, p_val
-
-
-def royston_test(mat: np.ndarray) -> tuple[float, float]:
-    """Royston (1995) multivariate normality test."""
-    mat = np.asarray(mat, dtype=np.float64)
-    mat = mat[np.all(np.isfinite(mat), axis=1)]
-    n, p = mat.shape
-    if n < 4 or n > 2000 or p < 2:
-        return float("nan"), float("nan")
-    z = np.zeros(p, dtype=np.float64)
-    for j in range(p):
-        col = mat[:, j]
-        if float(np.std(col, ddof=1)) <= 0.0:
-            return float("nan"), float("nan")
-        w = float(stats.shapiro(col).statistic)
-        if n <= 11:
-            g = -2.273 + 0.459 * n
-            mu = 0.5440 - 0.39978 * n + 0.025054 * n ** 2 - 0.0006714 * n ** 3
-            sd_w = math.exp(1.3822 - 0.77857 * n + 0.062767 * n ** 2 - 0.0020322 * n ** 3)
-            y = -math.log(max(g - math.log(max(1.0 - w, 1e-12)), 1e-12))
-        else:
-            ln = math.log(n)
-            mu = -1.5861 - 0.31082 * ln - 0.083751 * ln ** 2 + 0.0038915 * ln ** 3
-            sd_w = math.exp(-0.4803 - 0.082676 * ln + 0.0030302 * ln ** 2)
-            y = math.log(max(1.0 - w, 1e-12))
-        z[j] = (y - mu) / sd_w
-
-    r_val = stats.norm.ppf(stats.norm.cdf(-z) / 2.0) ** 2
-    u = 0.715
-    v = 0.21364 + 0.015124 * (math.log(n)) ** 2 - 0.0018034 * (math.log(n)) ** 3
-    R = np.corrcoef(mat, rowvar=False)
-    nc = (R ** 5) * (1.0 - (u / v) * (1.0 - R) ** u)
-    t_off = (float(np.sum(nc)) - p) / (p ** 2 - p)
-    e_val = p / (1.0 + (p - 1.0) * t_off)
-    H = e_val * float(np.sum(r_val)) / p
-    p_val = float(stats.chi2.sf(H, df=e_val))
-    return float(H), p_val
-
-
 def mardia_test(mat: np.ndarray) -> dict[str, float]:
     """Mardia's multivariate skewness and kurtosis tests."""
     mat = np.asarray(mat, dtype=np.float64)
@@ -1224,44 +1151,6 @@ def classification_metrics(y01: np.ndarray, probs: np.ndarray, cutoff: float = 0
         "brier": float(brier),
         "h_measure": float(hmeas),
     }
-
-
-def p_adjust_multi(pvals: np.ndarray, method: str) -> np.ndarray:
-    """Multiple-comparison p-value adjustment (`holm`, `bonferroni`, `hommel`, `none`)."""
-    m = len(pvals)
-    if m <= 1 or method == "none":
-        return np.clip(pvals, 0.0, 1.0)
-    if method == "bonferroni":
-        return np.clip(pvals * m, 0.0, 1.0)
-    if method == "holm":
-        order = np.argsort(pvals)
-        adj = np.empty(m, dtype=np.float64)
-        running_max = 0.0
-        for rank, idx in enumerate(order):
-            val = pvals[idx] * (m - rank)
-            running_max = max(running_max, val)
-            adj[idx] = min(running_max, 1.0)
-        return adj
-    if method == "hommel":
-        # Exact Hommel (1988) step-up procedure
-        order = np.argsort(pvals)
-        p_s = pvals[order]
-        if np.any(np.isnan(p_s)):
-            return pvals.copy()
-        pa = np.full(m, float(np.min(m * p_s / np.arange(1, m + 1))))
-        q = pa.copy()
-        for j in range(m - 1, 1, -1):
-            ij = np.arange(0, m - j + 1)
-            i2 = np.arange(m - j + 1, m)
-            q1 = float(np.min(j * p_s[i2] / (2 + np.arange(len(i2)))))
-            q[ij] = np.minimum(j * p_s[ij], q1)
-            q[i2] = q[m - j]
-            pa = np.maximum(pa, q)
-        pa = np.maximum(pa, p_s)
-        out = np.empty(m, dtype=np.float64)
-        out[order] = np.clip(pa, 0.0, 1.0)
-        return out
-    return np.clip(pvals, 0.0, 1.0)
 
 
 # Re-export cross-module log-space `matched_inclusion_bfs` from `jasp_bayes`
