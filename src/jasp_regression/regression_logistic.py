@@ -41,11 +41,11 @@ from ._common import (
 
 
 class RegressionLogisticOptions(BaseModel):
-    dependent: str = ""
+    dependent: str = jasp.Var()
     method: Literal["enter", "backward", "forward", "stepwise"] = "enter"
-    covariates: list[str] = Field(default_factory=list)
-    factors: list[str] = Field(default_factory=list)
-    weights: str = ""
+    covariates: list[str] = jasp.Vars(min_numeric_levels=2)
+    factors: list[str] = jasp.Vars(min_levels=2)
+    weights: str = jasp.Var()
     modelTerms: Any = Field(default_factory=list)
     nested: bool = True
     interceptTerm: bool = True
@@ -677,7 +677,12 @@ def RegressionLogistic(data: jasp.Dataset, opts: RegressionLogisticOptions) -> j
 
     dep_levels, dep_codes = factor_levels_and_codes(df_sub.get_column(dep))
     if len(dep_levels) != 2:
-        raise ValueError("Dependent variable must have exactly 2 levels for binary logistic regression.")
+        raise jasp.OptionValidationError(
+            "Dependent variable must have exactly 2 levels for binary logistic regression.",
+            option="dependent",
+            variable=disp_map.get(dep, dep),
+            code="min_levels" if len(dep_levels) < 2 else "max_levels",
+        )
 
     if w_col:
         w_vals = np.asarray(df_sub.get_column(w_col).cast(pl.Float64).to_numpy(), dtype=np.float64)

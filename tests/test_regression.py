@@ -744,3 +744,43 @@ def test_layer3_d11_encoded_tokens_and_numeric_factor(tmp_path: Path) -> None:
         res = jt.run(fn, renamed, opts, encoded=True, tmp_path=tmp_path / tag)
         assert res.document.status == "complete", f"{tag} failed under encoded D11 dataset"
         jt.assert_no_leaked_tokens(res.document)
+
+
+def test_regression_declarative_column_constraints(tmp_path: Path) -> None:
+    """Declarative constraints validate Correlation variables and Regression factors/covariates."""
+    enum5 = pl.Enum(["G1", "G2", "G3", "G4", "G5"])
+    df = pl.DataFrame(
+        {
+            "y": [1.0, 4.2, 2.5, 5.1, 4.8, 7.9, 6.2, 9.4],
+            "x": [1.5, 2.2, 3.1, 3.9, 5.2, 5.8, 7.1, 8.3],
+            "const_x": [4.0] * 8,
+            "fac_2obs": pl.Series("fac_2obs", ["G2", "G4", "G2", "G4", "G2", "G4", "G2", "G4"], dtype=enum5),
+            "fac_1obs": pl.Series("fac_1obs", ["G2"] * 8, dtype=enum5),
+        }
+    )
+
+    # Filtered 5-level Enum with 2 observed levels passes RegressionLinear
+    res_ok = jt.run(
+        RegressionLinear,
+        df,
+        {"dependent": "y", "covariates": ["x"], "factors": ["fac_2obs"]},
+        tmp_path=tmp_path / "reg_ok",
+    )
+    assert res_ok.document.status == "complete"
+
+    # Constant variable in Correlation -> OptionValidationError(option="variables", code="min_numeric_levels")
+    with pytest.raises(jasp.OptionValidationError) as exc_cor:
+        jt.run(Correlation, df, {"variables": ["x", "const_x"]}, tmp_path=tmp_path / "cor_bad")
+    assert exc_cor.value.errors[0].option == "variables"
+    assert exc_cor.value.errors[0].code == "min_numeric_levels"
+
+    # 1-observed-level factor in RegressionLinear -> OptionValidationError(option="factors", code="min_levels")
+    with pytest.raises(jasp.OptionValidationError) as exc_fac:
+        jt.run(
+            RegressionLinear,
+            df,
+            {"dependent": "y", "covariates": ["x"], "factors": ["fac_1obs"]},
+            tmp_path=tmp_path / "reg_bad_fac",
+        )
+    assert exc_fac.value.errors[0].option == "factors"
+    assert exc_fac.value.errors[0].code == "min_levels"

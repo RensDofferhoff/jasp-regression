@@ -27,9 +27,9 @@ from .regression_bayesian_common import _bas_cond_step, build_groups_and_parents
 
 class RegressionLinearBayesianOptions(BaseModel):
     modelTerms: Any = Field(default_factory=list)
-    dependent: str = ""
-    covariates: list[str] = Field(default_factory=list)
-    weights: str = ""
+    dependent: str = jasp.Var()
+    covariates: list[str] = jasp.Vars(min_numeric_levels=2)
+    weights: str = jasp.Var()
     posteriorSummaryTable: bool = False
     effectsType: Literal["allModels", "matchedModels"] = "allModels"
     posteriorSummaryPlot: bool = False

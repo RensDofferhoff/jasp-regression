@@ -27,10 +27,10 @@ from .regression_bayesian_common import _bas_cond_step, build_groups_and_parents
 
 class RegressionLogisticBayesianOptions(BaseModel):
     modelTerms: Any = Field(default_factory=list)
-    dependent: str = ""
-    covariates: list[str] = Field(default_factory=list)
-    factors: list[str] = Field(default_factory=list)
-    weights: str = ""
+    dependent: str = jasp.Var()
+    covariates: list[str] = jasp.Vars(min_numeric_levels=2)
+    factors: list[str] = jasp.Vars(min_levels=2)
+    weights: str = jasp.Var()
     posteriorSummaryTable: bool = False
     effectsType: Literal["allModels", "matchedModels"] = "allModels"
     posteriorSummaryPlot: bool = False
@@ -334,7 +334,12 @@ def RegressionLogisticBayesian(data: jasp.Dataset, opts: RegressionLogisticBayes
 
     dep_levels, y01 = factor_levels_and_codes(df_sub.get_column(dep))
     if len(dep_levels) != 2:
-        raise ValueError("Dependent variable must have exactly 2 levels.")
+        raise jasp.OptionValidationError(
+            "Dependent variable must have exactly 2 levels.",
+            option="dependent",
+            variable=disp_map.get(dep, dep),
+            code="min_levels" if len(dep_levels) < 2 else "max_levels",
+        )
 
     w_vec = (
         np.asarray(df_sub.get_column(w_col).cast(pl.Float64).to_numpy(), dtype=np.float64)

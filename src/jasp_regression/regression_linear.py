@@ -45,11 +45,11 @@ from ._common import (
 
 
 class RegressionLinearOptions(BaseModel):
-    dependent: str = ""
+    dependent: str = jasp.Var()
     method: Literal["enter", "backward", "forward", "stepwise"] = "enter"
-    covariates: list[str] = Field(default_factory=list)
-    factors: list[str] = Field(default_factory=list)
-    weights: str = ""
+    covariates: list[str] = jasp.Vars(min_numeric_levels=2)
+    factors: list[str] = jasp.Vars(min_levels=2)
+    weights: str = jasp.Var()
     modelTerms: Any = Field(default_factory=list)
     nested: bool = True
     interceptTerm: bool = True

@@ -27,7 +27,7 @@ from ._common import (
 
 
 class CorrelationBayesianOptions(BaseModel):
-    variables: list[str] = Field(default_factory=list)
+    variables: list[str] = jasp.Vars(min_numeric_levels=2)
     pearson: bool = True
     spearman: bool = False
     kendall: bool = False

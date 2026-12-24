@@ -31,8 +31,8 @@ from ._common import (
 
 
 class CorrelationOptions(BaseModel):
-    variables: list[str] = Field(default_factory=list)
-    partialOutVariables: list[str] = Field(default_factory=list)
+    variables: list[str] = jasp.Vars(min_numeric_levels=2)
+    partialOutVariables: list[str] = jasp.Vars(min_numeric_levels=2)
     pearson: bool = True
     spearman: bool = False
     kendallsTauB: bool = False
