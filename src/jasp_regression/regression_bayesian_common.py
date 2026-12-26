@@ -15,7 +15,7 @@ import jasp
 import jasp_bayes as jbayes
 import jasp_graphs as jg
 
-from ._common import DesignMatrix, matched_inclusion_bfs
+from ._common import DesignMatrix, matched_inclusion_bfs, safe_std
 
 
 def build_groups_and_parents(
@@ -71,93 +71,105 @@ def _fit_single_model_pred(
     df_m = max(n - k_m, 1)
     sd_scale = 1.0 if is_ic else math.sqrt(max(shrink, 0.0))
 
+    col_scales = np.max(np.abs(Xm), axis=0) if Xm.size else np.ones(k_m, dtype=np.float64)
+    col_scales = np.where((col_scales > 0.0) & np.isfinite(col_scales), col_scales, 1.0)
+    Xm_s = Xm / col_scales[None, :]
+
     if not is_logistic:
+        y_scale = float(np.max(np.abs(y_vec))) if n > 0 else 1.0
+        if not (math.isfinite(y_scale) and y_scale > 0.0):
+            y_scale = 1.0
+        y_s = y_vec / y_scale
+        y_bar_s = y_bar / y_scale
         sq_w = np.sqrt(w_safe)
-        Xmw = Xm * sq_w[:, None]
-        yw = y_vec * sq_w
+        Xmw_s = Xm_s * sq_w[:, None]
+        yw_s = y_s * sq_w
         try:
-            Q, R = np.linalg.qr(Xmw, mode="reduced")
-            beta_ols = np.linalg.solve(R, Q.T @ yw)
-            res_m = yw - Xmw @ beta_ols
-            ss_res = float(np.sum(res_m ** 2))
-            s2_m = ss_res / df_m
+            Q, R = np.linalg.qr(Xmw_s, mode="reduced")
+            beta_ols_s = np.linalg.solve(R, Q.T @ yw_s)
+            res_m_s = yw_s - Xmw_s @ beta_ols_s
+            ss_res_s = float(np.sum(res_m_s ** 2))
+            s2_m_s = ss_res_s / df_m
             R_inv = np.linalg.inv(R)
-            vc_ols = s2_m * (R_inv @ R_inv.T)
+            vc_ols_s = s2_m_s * (R_inv @ R_inv.T)
         except np.linalg.LinAlgError:
-            beta_ols = np.zeros(k_m, dtype=np.float64)
-            beta_ols[0] = y_bar
-            s2_m = float(np.average((y_vec - y_bar) ** 2, weights=w_safe)) if n > 1 else 1.0
-            vc_ols = np.zeros((k_m, k_m), dtype=np.float64)
+            beta_ols_s = np.zeros(k_m, dtype=np.float64)
+            beta_ols_s[0] = y_bar_s * col_scales[0]
+            s2_m_s = float(np.average((y_s - y_bar_s) ** 2, weights=w_safe)) if n > 1 else 1.0
+            vc_ols_s = np.zeros((k_m, k_m), dtype=np.float64)
 
-        b_shrunk = beta_ols.copy()
-        se_shrunk = np.sqrt(np.maximum(np.diag(vc_ols), 0.0))
+        b_shrunk_s = beta_ols_s.copy()
+        se_shrunk_s = np.sqrt(np.maximum(np.diag(vc_ols_s), 0.0))
         if k_m > 1:
-            b_shrunk[1:] = shrink * beta_ols[1:]
-            x_means = np.sum(w_safe[:, None] * Xm[:, 1:], axis=0) / sum_w
-            b_shrunk[0] = y_bar - float(x_means @ b_shrunk[1:])
-            se_shrunk[1:] = sd_scale * se_shrunk[1:]
-            dx = Xm[:, 1:] - x_means[None, :]
-            vc_sub = vc_ols[1:, 1:]
-            var_m = (max(s2_m, 0.0) / sum_w) + (sd_scale ** 2) * np.maximum(np.sum((dx @ vc_sub) * dx, axis=1), 0.0)
+            b_shrunk_s[1:] = shrink * beta_ols_s[1:]
+            x_means_s = np.sum(w_safe[:, None] * Xm_s[:, 1:], axis=0) / sum_w
+            b_shrunk_s[0] = (y_bar_s - float(x_means_s @ b_shrunk_s[1:])) * col_scales[0]
+            se_shrunk_s[1:] = sd_scale * se_shrunk_s[1:]
+            dx_s = Xm_s[:, 1:] - x_means_s[None, :]
+            vc_sub_s = vc_ols_s[1:, 1:]
+            var_m_s = (max(s2_m_s, 0.0) / sum_w) + (sd_scale ** 2) * np.maximum(np.sum((dx_s @ vc_sub_s) * dx_s, axis=1), 0.0)
         else:
-            var_m = np.full(n, max(s2_m, 0.0) / sum_w, dtype=np.float64)
+            var_m_s = np.full(n, max(s2_m_s, 0.0) / sum_w, dtype=np.float64)
 
-        # Conditional parameter moments follow BAS centered-X parameterization for Intercept
-        cm = b_shrunk.copy()
-        cs = se_shrunk.copy()
+        cm = (b_shrunk_s * y_scale) / col_scales
+        cs = (se_shrunk_s * y_scale) / col_scales
         cm[0] = y_bar
-        cs[0] = math.sqrt(max(s2_m, 0.0) / sum_w)
-        pred_m = Xm @ b_shrunk
-        return cm, cs, pred_m, var_m, float(s2_m)
+        cs[0] = math.sqrt(max(s2_m_s, 0.0) / sum_w) * y_scale
+        pred_m = (Xm_s @ b_shrunk_s) * y_scale
+        with np.errstate(over="ignore"):
+            y_sc_sq = np.float64(y_scale) ** 2
+            var_m = var_m_s * y_sc_sq
+            s2_m = float(np.float64(s2_m_s) * y_sc_sq)
+        return cm, cs, pred_m, var_m, s2_m
 
     eta = np.zeros(n, dtype=np.float64)
     mu = np.clip((w_safe * y_vec + 0.5) / (w_safe + 1.0), 1e-6, 1.0 - 1e-6)
-    beta_l = np.zeros(k_m, dtype=np.float64)
+    beta_l_s = np.zeros(k_m, dtype=np.float64)
     for _ in range(30):
         vm = np.maximum(mu * (1.0 - mu), 1e-12)
         wt = w_safe * vm
         z_r = eta + (y_vec - mu) / vm
         try:
-            b_new, *_ = np.linalg.lstsq(Xm * np.sqrt(wt)[:, None], z_r * np.sqrt(wt), rcond=None)
+            b_new_s, *_ = np.linalg.lstsq(Xm_s * np.sqrt(wt)[:, None], z_r * np.sqrt(wt), rcond=None)
         except np.linalg.LinAlgError:
             break
-        if np.max(np.abs(b_new - beta_l)) < 1e-8:
-            beta_l = b_new
+        if np.max(np.abs(b_new_s - beta_l_s)) < 1e-8:
+            beta_l_s = b_new_s
             break
-        beta_l = b_new
-        eta = np.clip(Xm @ beta_l, -25.0, 25.0)
+        beta_l_s = b_new_s
+        eta = np.clip(Xm_s @ beta_l_s, -25.0, 25.0)
         mu = special.expit(eta)
-    eta = np.clip(Xm @ beta_l, -25.0, 25.0)
+    eta = np.clip(Xm_s @ beta_l_s, -25.0, 25.0)
     mu = special.expit(eta)
     vm = np.maximum(mu * (1.0 - mu), 1e-12)
     wt_f = w_safe * vm
     sum_wf = max(float(np.sum(wt_f)), 1e-12)
     try:
-        _, R = np.linalg.qr(Xm * np.sqrt(wt_f)[:, None], mode="reduced")
+        _, R = np.linalg.qr(Xm_s * np.sqrt(wt_f)[:, None], mode="reduced")
         Ri = np.linalg.inv(R)
-        vc_l = Ri @ Ri.T
+        vc_l_s = Ri @ Ri.T
     except np.linalg.LinAlgError:
-        vc_l = np.zeros((k_m, k_m), dtype=np.float64)
+        vc_l_s = np.zeros((k_m, k_m), dtype=np.float64)
 
-    b_sh = beta_l.copy()
-    b_pred = beta_l.copy()
-    se_sh = np.sqrt(np.maximum(np.diag(vc_l), 0.0))
+    b_sh_s = beta_l_s.copy()
+    b_pred_s = beta_l_s.copy()
+    se_sh_s = np.sqrt(np.maximum(np.diag(vc_l_s), 0.0))
     if k_m > 1:
-        b_sh[1:] = shrink * beta_l[1:]
-        b_pred[1:] = b_sh[1:]
-        # Fisher-orthogonal predictor centering (Li & Clyde, 2018 / BAS::predict.basglm)
-        # preserves the orthogonalized intercept under slope shrinkage.
-        x_w = np.sum(wt_f[:, None] * Xm[:, 1:], axis=0) / sum_wf
-        b_pred[0] = beta_l[0] + (1.0 - shrink) * float(x_w @ beta_l[1:])
-        se_sh[1:] = sd_scale * se_sh[1:]
-        dx = Xm[:, 1:] - x_w[None, :]
-        vc_sub = vc_l[1:, 1:]
-        var_lin = (1.0 / sum_wf) + (sd_scale ** 2) * np.maximum(np.sum((dx @ vc_sub) * dx, axis=1), 0.0)
+        b_sh_s[1:] = shrink * beta_l_s[1:]
+        b_pred_s[1:] = b_sh_s[1:]
+        x_w_s = np.sum(wt_f[:, None] * Xm_s[:, 1:], axis=0) / sum_wf
+        b_pred_s[0] = beta_l_s[0] + (1.0 - shrink) * float(x_w_s @ beta_l_s[1:]) * col_scales[0]
+        se_sh_s[1:] = sd_scale * se_sh_s[1:]
+        dx_s = Xm_s[:, 1:] - x_w_s[None, :]
+        vc_sub_s = vc_l_s[1:, 1:]
+        var_lin = (1.0 / sum_wf) + (sd_scale ** 2) * np.maximum(np.sum((dx_s @ vc_sub_s) * dx_s, axis=1), 0.0)
     else:
         var_lin = np.full(n, 1.0 / sum_wf, dtype=np.float64)
 
-    pred_p = special.expit(np.clip(Xm @ b_pred, -25.0, 25.0))
+    pred_p = special.expit(np.clip(Xm_s @ b_pred_s, -25.0, 25.0))
     var_p = ((pred_p * (1.0 - pred_p)) ** 2) * var_lin
+    b_sh = b_sh_s / col_scales
+    se_sh = se_sh_s / col_scales
     return b_sh, se_sh, pred_p, var_p, float(np.mean(pred_p * (1.0 - pred_p)))
 
 
@@ -314,13 +326,30 @@ def _bas_cond_step(
         else:
             fitted_bma = np.full(n, y_bar, dtype=np.float64)
 
+    y_sc_bma = 1.0
+    if not is_logistic and n > 0:
+        ymx = float(np.max(np.abs(y_vec)))
+        if math.isfinite(ymx) and (ymx > 1e50 or (0.0 < ymx < 1e-50)):
+            y_sc_bma = ymx
+    var_fit_bma_s = np.zeros(n, dtype=np.float64)
+    var_resid_bma_s = 0.0
     for m_idx, (pred_m, var_m, s2_m) in per_model_pred.items():
         pm = float(post_probs[m_idx]) / max(weight_used, 1e-12)
-        var_fit_bma += pm * (var_m + (pred_m - fitted_bma) ** 2)
-        var_resid_bma += pm * s2_m
+        if y_sc_bma != 1.0:
+            diff_s = (pred_m - fitted_bma) / y_sc_bma
+            with np.errstate(over="ignore", invalid="ignore"):
+                vm_s = var_m / (np.float64(y_sc_bma) ** 2)
+                s2_s = s2_m / (np.float64(y_sc_bma) ** 2)
+            vm_s = np.where(np.isfinite(vm_s), vm_s, 0.0)
+            s2_s = float(s2_s) if math.isfinite(float(s2_s)) else 0.0
+            var_fit_bma_s += pm * (vm_s + diff_s ** 2)
+            var_resid_bma_s += pm * s2_s
+        else:
+            var_fit_bma_s += pm * (var_m + (pred_m - fitted_bma) ** 2)
+            var_resid_bma_s += pm * s2_m
 
     resid_bma = y_vec - fitted_bma
-    res_sds_bma = np.sqrt(np.maximum(var_fit_bma + (0.0 if is_logistic else var_resid_bma), 0.0))
+    res_sds_bma = np.sqrt(np.maximum(var_fit_bma_s + (0.0 if is_logistic else var_resid_bma_s), 0.0)) * y_sc_bma
 
     def _sel_triplet(pred_m: np.ndarray, var_m: np.ndarray, s2_m: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         sd_pred = np.sqrt(np.maximum(var_m + (0.0 if is_logistic else s2_m), 0.0))
@@ -907,7 +936,7 @@ def emit_bas_report(
                     "v": dep_disp,
                     "N": int(len(y_obs)),
                     "mean": float(np.mean(y_obs)),
-                    "sd": float(np.std(y_obs, ddof=1)) if len(y_obs) > 1 else 0.0,
+                    "sd": safe_std(y_obs, ddof=1) if len(y_obs) > 1 else 0.0,
                 }
             )
         for lbl, arr in zip(cov_disps, cov_data.values()):
@@ -916,7 +945,7 @@ def emit_bas_report(
                     "v": lbl,
                     "N": int(len(arr)),
                     "mean": float(np.mean(arr)),
-                    "sd": float(np.std(arr, ddof=1)) if len(arr) > 1 else 0.0,
+                    "sd": safe_std(arr, ddof=1) if len(arr) > 1 else 0.0,
                 }
             )
         if desc_rows:

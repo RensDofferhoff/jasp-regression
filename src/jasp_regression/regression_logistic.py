@@ -34,6 +34,7 @@ from ._common import (
     plot_roc_or_pr_with_cutoffs,
     remap_term_dict,
     resolve_dm_labels,
+    safe_std,
     scatter_with_fit,
     vif_from_vcov,
     vovk_sellke_mpr,
@@ -183,15 +184,20 @@ def fit_logistic_irls(
             "hat": np.zeros(n),
         }
 
-    # Column rank reduction matching QR tolerance
-    _, R_chk = np.linalg.qr(X * np.sqrt(w_vec)[:, None], mode="reduced")
+    # Column-scale X before QR rank detection & IRLS so extreme scales (1e-200..1e200) never fail
+    col_scales = np.max(np.abs(X), axis=0)
+    col_scales = np.where((col_scales > 0.0) & np.isfinite(col_scales), col_scales, 1.0)
+    Xs = X / col_scales[None, :]
+
+    _, R_chk = np.linalg.qr(Xs * np.sqrt(w_vec)[:, None], mode="reduced")
     diag_r = np.abs(np.diag(R_chk))
     r_tol = 1e-7 * (diag_r[0] if diag_r[0] > 0.0 else 1.0)
     keep_idx = [j for j in range(p) if diag_r[j] > r_tol]
     if not keep_idx:
         keep_idx = [0]
     rank = len(keep_idx)
-    Xa = X[:, keep_idx]
+    cs_act = col_scales[keep_idx]
+    Xa = Xs[:, keep_idx]
 
     # Initialization matching R binomial()$initialize
     mu = (w_vec * y + 0.5) / (w_vec + 1.0)
@@ -241,13 +247,13 @@ def fit_logistic_irls(
     sq_wt = np.sqrt(wt)
     Q, R = np.linalg.qr(Xa * sq_wt[:, None], mode="reduced")
     R_inv = np.linalg.inv(R)
-    vcov_a = R_inv @ R_inv.T
+    vcov_a_s = R_inv @ R_inv.T
     hat = np.sum(Q ** 2, axis=1)
 
-    # HC0 sandwich robust covariance
+    # HC0 sandwich robust covariance (computed in O(1) scaled coordinates)
     u = (y - mu) * w_vec
-    meat = (Xa * u[:, None]).T @ (Xa * u[:, None])
-    vcov_rob_a = vcov_a @ meat @ vcov_a
+    meat_s = (Xa * u[:, None]).T @ (Xa * u[:, None])
+    vcov_rob_a_s = vcov_a_s @ meat_s @ vcov_a_s
 
     beta = np.full(p, float("nan"), dtype=np.float64)
     se = np.full(p, float("nan"), dtype=np.float64)
@@ -255,18 +261,22 @@ def fit_logistic_irls(
     zvals = np.full(p, float("nan"), dtype=np.float64)
     pvals = np.full(p, float("nan"), dtype=np.float64)
     vcov = np.full((p, p), float("nan"), dtype=np.float64)
+    vcov_s = np.full((p, p), float("nan"), dtype=np.float64)
 
-    se_a = np.sqrt(np.maximum(np.diag(vcov_a), 0.0))
-    se_ra = np.sqrt(np.maximum(np.diag(vcov_rob_a), 0.0))
-    z_a = beta_a / np.where(se_a > 0.0, se_a, float("nan"))
+    se_a_s = np.sqrt(np.maximum(np.diag(vcov_a_s), 0.0))
+    se_ra_s = np.sqrt(np.maximum(np.diag(vcov_rob_a_s), 0.0))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        z_a = beta_a / np.where(se_a_s > 0.0, se_a_s, float("nan"))
     p_a = 2.0 * stats.norm.sf(np.abs(z_a))
 
-    beta[keep_idx] = beta_a
-    se[keep_idx] = se_a
-    se_rob[keep_idx] = se_ra
+    beta[keep_idx] = beta_a / cs_act
+    se[keep_idx] = se_a_s / cs_act
+    se_rob[keep_idx] = se_ra_s / cs_act
     zvals[keep_idx] = z_a
     pvals[keep_idx] = p_a
-    vcov[np.ix_(keep_idx, keep_idx)] = vcov_a
+    vcov_s[np.ix_(keep_idx, keep_idx)] = vcov_a_s
+    with np.errstate(over="ignore", invalid="ignore"):
+        vcov[np.ix_(keep_idx, keep_idx)] = (vcov_a_s / cs_act[:, None]) / cs_act[None, :]
 
     aic = dev_final + 2.0 * rank
     bic = dev_final + math.log(max(n, 1)) * rank
@@ -277,6 +287,7 @@ def fit_logistic_irls(
         "z": zvals,
         "p": pvals,
         "vcov": vcov,
+        "vcov_s": vcov_s,
         "keep_idx": keep_idx,
         "rank": int(rank),
         "fitted": mu,
@@ -352,10 +363,13 @@ def _fit_logit_terms(
     keep_idx = core["keep_idx"]
     if keep_idx:
         Xa = dm.X[:, keep_idx]
-        va = core["vcov"][np.ix_(keep_idx, keep_idx)]
-        denom = np.sqrt(np.maximum(np.diag(va), 1e-15))
-        # GLM 1-step DFBETAS: (X^T W X)^{-1} x_i w_i (y_i - mu_i) / (1 - h_i) / SE
-        db_raw = (Xa @ va) * (w_vec * (y - mu) / one_minus_h)[:, None]
+        cs_k = np.max(np.abs(Xa), axis=0)
+        cs_k = np.where((cs_k > 0.0) & np.isfinite(cs_k), cs_k, 1.0)
+        Xa_s = Xa / cs_k[None, :]
+        va_s = core["vcov_s"][np.ix_(keep_idx, keep_idx)]
+        denom = np.sqrt(np.maximum(np.diag(va_s), 1e-300))
+        # GLM 1-step DFBETAS (scale-invariant): (X_s^T W X_s)^{-1} x_si w_i (y_i - mu_i) / (1 - h_i) / SE_s
+        db_raw = (Xa_s @ va_s) * (w_vec * (y - mu) / one_minus_h)[:, None]
         dfbetas_mat[:, keep_idx] = db_raw / denom[None, :]
 
     d0 = core["null_deviance"]
@@ -388,7 +402,7 @@ def _fit_logit_terms(
             "tju": float(r2_tju),
             "cas": float(r2_cs),
             "vifs": vif_from_vcov(
-                core["vcov"],
+                core.get("vcov_s", core["vcov"]),
                 dm.assign,
                 dm.term_labels,
                 dm.has_intercept,
@@ -528,7 +542,7 @@ def _standardize_df_covariates(df: pl.DataFrame, covs: Sequence[str]) -> pl.Data
     for c in covs:
         if c in df.columns and df.schema[c].is_numeric():
             arr = np.asarray(df.get_column(c).cast(pl.Float64).to_numpy(), dtype=np.float64)
-            sd = float(np.std(arr, ddof=1)) if len(arr) > 1 else 0.0
+            sd = safe_std(arr, ddof=1) if len(arr) > 1 else 0.0
             mn = float(np.mean(arr)) if len(arr) > 0 else 0.0
             if math.isfinite(sd) and sd > 0.0:
                 exprs.append(((pl.col(c).cast(pl.Float64) - mn) / sd).alias(c))
@@ -1094,9 +1108,12 @@ def RegressionLogistic(data: jasp.Dataset, opts: RegressionLogisticOptions) -> j
         if pred_cols_idx:
             Xm = final_dm.X[:, pred_cols_idx]
             try:
-                inv_cov = np.linalg.pinv(np.atleast_2d(np.cov(Xm, rowvar=False)))
                 diff_m = Xm - np.mean(Xm, axis=0)
-                mahal = np.sum((diff_m @ inv_cov) * diff_m, axis=1)
+                col_sc = np.max(np.abs(diff_m), axis=0)
+                col_sc = np.where((col_sc > 0.0) & np.isfinite(col_sc), col_sc, 1.0)
+                diff_s = diff_m / col_sc[None, :]
+                inv_cov = np.linalg.pinv(np.atleast_2d(np.cov(diff_s, rowvar=False)))
+                mahal = np.sum((diff_s @ inv_cov) * diff_s, axis=1)
             except Exception:
                 pass
 
@@ -1377,7 +1394,7 @@ def RegressionLogistic(data: jasp.Dataset, opts: RegressionLogisticOptions) -> j
                                 if len(vals_c) == 0:
                                     continue
                                 mn = float(np.mean(vals_c))
-                                se = float(np.std(vals_c, ddof=1) / math.sqrt(len(vals_c))) if len(vals_c) > 1 else 0.0
+                                se = safe_std(vals_c, ddof=1) / math.sqrt(len(vals_c)) if len(vals_c) > 1 else 0.0
                                 ci_w = float(stats.t.ppf(0.975, df=len(vals_c) - 1)) * se if len(vals_c) > 1 else 0.0
                                 g_x_i.append(xv_l)
                                 g_l_i.append(gv_l)

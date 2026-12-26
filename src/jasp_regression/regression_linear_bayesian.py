@@ -179,9 +179,61 @@ def _bas_lm_impl(
     import jaspbayes_rs as jb
 
     n = len(y)
-    x_cols = [X_full[:, j].tolist() for j in range(1, X_full.shape[1])]
-    y_list = y.tolist()
+    # Rescale extreme-scale y or X columns (>1e50 or <1e-50) to O(1) before calling jaspbayes_rs.bas_lm
+    # to avoid nalgebra SVD panic / variance underflow; no-op on normal-scale inputs.
+    y_mu, y_sc, y_changed = 0.0, 1.0, False
+    if n > 0 and bool(np.all(np.isfinite(y))):
+        ym = float(np.mean(y))
+        ys = float(np.max(np.abs(y - ym)))
+        if math.isfinite(ys) and (ys > 1e50 or (0.0 < ys < 1e-50)):
+            y_mu, y_sc, y_changed = ym, ys, True
+    y_work = (y - y_mu) / y_sc if y_changed else y
+
+    x_cols: list[list[float]] = []
+    x_scales: list[float] = []
+    any_x_changed = False
+    for j in range(1, X_full.shape[1]):
+        col = X_full[:, j]
+        xm = float(np.mean(col)) if n > 0 else 0.0
+        xs = float(np.max(np.abs(col - xm))) if n > 0 else 0.0
+        if math.isfinite(xs) and (xs > 1e50 or (0.0 < xs < 1e-50)):
+            x_cols.append(((col - xm) / xs).tolist())
+            x_scales.append(xs)
+            any_x_changed = True
+        else:
+            x_cols.append(col.tolist())
+            x_scales.append(1.0)
+    y_list = y_work.tolist()
     w_list = w_vec.tolist() if w_vec is not None else None
+
+    def _rescale_bas_result(res: dict[str, Any]) -> dict[str, Any]:
+        if not (y_changed or any_x_changed):
+            return res
+        out = dict(res)
+        mults = [y_sc, *(y_sc / xs for xs in x_scales)]
+        shifts = [y_mu, *([0.0] * len(x_scales))]
+        new_models = []
+        for m in res.get("models", []):
+            mc = dict(m)
+            if "cond_mean" in mc:
+                mc["cond_mean"] = [sh + mu_i * float(v) for sh, mu_i, v in zip(shifts, mults, mc["cond_mean"])]
+            if "cond_sd" in mc:
+                mc["cond_sd"] = [abs(mu_i) * float(v) for mu_i, v in zip(mults, mc["cond_sd"])]
+            new_models.append(mc)
+        out["models"] = new_models
+        new_coefs = []
+        for idx_c, c in enumerate(res.get("coefficients", [])):
+            cc = dict(c)
+            mu_i = mults[idx_c] if idx_c < len(mults) else 1.0
+            sh = shifts[idx_c] if idx_c < len(shifts) else 0.0
+            for fk in ("post_mean", "ci_lower", "ci_upper"):
+                if fk in cc and cc[fk] is not None:
+                    cc[fk] = sh + mu_i * float(cc[fk])
+            if "post_sd" in cc and cc["post_sd"] is not None:
+                cc["post_sd"] = abs(mu_i) * float(cc["post_sd"])
+            new_coefs.append(cc)
+        out["coefficients"] = new_coefs
+        return out
 
     mp_rs = _MODEL_PRIOR_MAP.get(m_prior, "beta-binomial")
     eff_mp_a = 1.0 if mp_a is None else float(mp_a)
@@ -225,7 +277,7 @@ def _bas_lm_impl(
 
         opt = optimize.minimize_scalar(_neg_avg_marg, bounds=(-3.0, 11.0), method="bounded", options={"maxiter": 20})
         g_opt = math.exp(float(opt.x))
-        return _call_bas("g-prior", g_opt)
+        return _rescale_bas_result(_call_bas("g-prior", g_opt))
 
     prior_str = _LM_PRIOR_MAP.get(prior_coef, "jzs")
     if prior_coef == "gPrior":
@@ -238,7 +290,7 @@ def _bas_lm_impl(
         alpha_v = max(float(3.0 if hyper_gn_alpha is None else hyper_gn_alpha), 2.0 + 1e-6)
     else:
         alpha_v = 3.0
-    return _call_bas(prior_str, alpha_v)
+    return _rescale_bas_result(_call_bas(prior_str, alpha_v))
 
 
 @jasp.step(cache="auto")

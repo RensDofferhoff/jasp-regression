@@ -38,6 +38,8 @@ from ._common import (
     plot_optimizer_curve,
     remap_term_dict,
     resolve_dm_labels,
+    safe_scale_vec,
+    safe_std,
     scatter_with_fit,
     vif_from_vcov,
     vovk_sellke_mpr,
@@ -199,6 +201,12 @@ def _fit_ols_core(
     w_vec = np.ones(n, dtype=np.float64) if w is None else np.asarray(w, dtype=np.float64)
     sq_w = np.sqrt(w_vec)
 
+    y_scale = float(np.max(np.abs(y * sq_w))) if n > 0 else 1.0
+    if not (math.isfinite(y_scale) and y_scale > 0.0):
+        y_scale = 1.0
+    with np.errstate(over="ignore"):
+        y_scale_sq = np.float64(y_scale) ** 2
+
     if p == 0:
         beta = np.empty(0, dtype=np.float64)
         se = np.empty(0, dtype=np.float64)
@@ -206,19 +214,23 @@ def _fit_ols_core(
         pvals = np.empty(0, dtype=np.float64)
         fitted = np.zeros(n, dtype=np.float64)
         resid = y.copy()
+        resid_s = y / y_scale
         rank = 0
         vcov = np.empty((0, 0), dtype=np.float64)
+        vcov_s = np.empty((0, 0), dtype=np.float64)
+        col_scales = np.empty(0, dtype=np.float64)
         hat = np.zeros(n, dtype=np.float64)
         keep_idx: list[int] = []
     else:
         Xw = X * sq_w[:, None]
-        yw = y * sq_w
-        U_raw, s_vals, Vt = np.linalg.svd(Xw, full_matrices=False)
-        tol = 1e-7 * max(n, p) * (s_vals[0] if len(s_vals) > 0 else 1.0)
-        rank = int(np.sum(s_vals > tol))
+        yw_s = (y * sq_w) / y_scale
+        col_scales = np.max(np.abs(Xw), axis=0)
+        col_scales = np.where((col_scales > 0.0) & np.isfinite(col_scales), col_scales, 1.0)
+        Xw_s = Xw / col_scales[None, :]
 
-        # Check collinearity column-by-column via pivoted QR to detect aliased columns
-        Q_full, R_full = np.linalg.qr(Xw, mode="reduced")
+        _, s_vals, _ = np.linalg.svd(Xw_s, full_matrices=False)
+        # Check collinearity column-by-column via QR on column-normalized Xw_s
+        _, R_full = np.linalg.qr(Xw_s, mode="reduced")
         diag_r = np.abs(np.diag(R_full))
         r_tol = 1e-7 * (diag_r[0] if len(diag_r) > 0 and diag_r[0] > 0 else 1.0)
         keep_idx = [j for j in range(p) if diag_r[j] > r_tol]
@@ -226,65 +238,83 @@ def _fit_ols_core(
             keep_idx = [0]
         rank = len(keep_idx)
 
-        X_act = X[:, keep_idx]
-        Xw_act = Xw[:, keep_idx]
-        Q_act, R_act = np.linalg.qr(Xw_act, mode="reduced")
-        beta_act = np.linalg.solve(R_act, Q_act.T @ yw)
+        cs_act = col_scales[keep_idx]
+        X_act_s = X[:, keep_idx] / cs_act[None, :]
+        Xw_act_s = Xw_s[:, keep_idx]
+        Q_act, R_act = np.linalg.qr(Xw_act_s, mode="reduced")
+        beta_act_s = np.linalg.solve(R_act, Q_act.T @ yw_s)
+        beta_act = (beta_act_s * y_scale) / cs_act
 
         beta = np.full(p, float("nan"), dtype=np.float64)
         beta[keep_idx] = beta_act
-        fitted = X_act @ beta_act
+        fitted_s = X_act_s @ beta_act_s
+        fitted = fitted_s * y_scale
+        resid_s = (y / y_scale) - fitted_s
         resid = y - fitted
         hat = np.sum(Q_act ** 2, axis=1)
 
         df_r = n - rank
-        ss_res = float(np.sum(w_vec * (resid ** 2)))
-        s2 = ss_res / df_r if df_r > 0 else float("nan")
+        ss_res_s = float(np.sum(w_vec * (resid_s ** 2)))
+        s2_s = ss_res_s / df_r if df_r > 0 else float("nan")
         R_inv = np.linalg.inv(R_act)
-        xtx_inv_act = R_inv @ R_inv.T
-        vcov_act = s2 * xtx_inv_act if math.isfinite(s2) else np.full((rank, rank), float("nan"))
+        xtx_inv_act_s = R_inv @ R_inv.T
+        vcov_act_s = s2_s * xtx_inv_act_s if math.isfinite(s2_s) else np.full((rank, rank), float("nan"))
 
+        se_act_s = np.sqrt(np.maximum(np.diag(vcov_act_s), 0.0))
         se = np.full(p, float("nan"), dtype=np.float64)
-        se_act = np.sqrt(np.maximum(np.diag(vcov_act), 0.0))
+        se_act = (se_act_s * y_scale) / cs_act
         se[keep_idx] = se_act
 
         tvals = np.full(p, float("nan"), dtype=np.float64)
         pvals = np.full(p, float("nan"), dtype=np.float64)
         if df_r > 0:
-            t_act = beta_act / np.where(se_act > 0.0, se_act, float("nan"))
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t_act = beta_act_s / np.where(se_act_s > 0.0, se_act_s, float("nan"))
             tvals[keep_idx] = t_act
             pvals[keep_idx] = 2.0 * stats.t.sf(np.abs(t_act), df=df_r)
 
+        vcov_s = np.full((p, p), float("nan"), dtype=np.float64)
+        vcov_s[np.ix_(keep_idx, keep_idx)] = vcov_act_s
         vcov = np.full((p, p), float("nan"), dtype=np.float64)
-        vcov[np.ix_(keep_idx, keep_idx)] = vcov_act
+        with np.errstate(over="ignore", invalid="ignore"):
+            sv = np.float64(y_scale) / cs_act
+            vcov[np.ix_(keep_idx, keep_idx)] = (vcov_act_s * sv[:, None]) * sv[None, :]
 
     df_resid = n - rank
-    ss_resid = float(np.sum(w_vec * (resid ** 2)))
-    sigma = math.sqrt(ss_resid / df_resid) if df_resid > 0 else float("nan")
+    ss_resid_s = float(np.sum(w_vec * (resid_s ** 2)))
+    sigma_s = math.sqrt(ss_resid_s / df_resid) if df_resid > 0 else float("nan")
+    sigma = sigma_s * y_scale if math.isfinite(sigma_s) else float("nan")
+    y_s = y / y_scale
     if dm.has_intercept:
-        y_bar = float(np.sum(w_vec * y) / np.sum(w_vec))
-        ss_tot = float(np.sum(w_vec * ((y - y_bar) ** 2)))
+        y_bar_s = float(np.sum(w_vec * y_s) / np.sum(w_vec))
+        ss_tot_s = float(np.sum(w_vec * ((y_s - y_bar_s) ** 2)))
         df_tot = n - 1
     else:
-        ss_tot = float(np.sum(w_vec * (y ** 2)))
+        ss_tot_s = float(np.sum(w_vec * (y_s ** 2)))
         df_tot = n
-    ss_reg = ss_tot - ss_resid
+    ss_reg_s = ss_tot_s - ss_resid_s
     df_reg = df_tot - df_resid
 
-    r2_raw = ss_reg / ss_tot if ss_tot > 0.0 else 0.0
+    with np.errstate(over="ignore"):
+        ss_resid = float(np.float64(ss_resid_s) * y_scale_sq)
+        ss_tot = float(np.float64(ss_tot_s) * y_scale_sq)
+        ss_reg = float(np.float64(ss_reg_s) * y_scale_sq)
+
+    r2_raw = ss_reg_s / ss_tot_s if ss_tot_s > 0.0 else 0.0
     r2_val = 0.0 if df_reg == 0 else max(0.0, r2_raw)
     adj_r2 = 0.0 if df_reg == 0 else (1.0 - (1.0 - r2_val) * (df_tot / df_resid) if df_resid > 0 else float("nan"))
     f_stat = (
-        (ss_reg / df_reg) / (ss_resid / df_resid)
-        if df_reg > 0 and df_resid > 0 and ss_resid > 0.0
+        (ss_reg_s / df_reg) / (ss_resid_s / df_resid)
+        if df_reg > 0 and df_resid > 0 and ss_resid_s > 0.0
         else float("nan")
     )
     p_mod = float(stats.f.sf(f_stat, df_reg, df_resid)) if math.isfinite(f_stat) else float("nan")
 
-    # AIC & BIC matching R `stats::AIC(lm)` / `stats::BIC(lm)`
-    if ss_resid > 0.0 and n > 0:
+    # AIC & BIC matching R `stats::AIC(lm)` / `stats::BIC(lm)` (log-space avoids overflow/underflow)
+    if ss_resid_s > 0.0 and n > 0:
         sum_log_w = float(np.sum(np.log(w_vec)))
-        ll = 0.5 * (sum_log_w - n * (math.log(2.0 * math.pi) + 1.0 - math.log(n) + math.log(ss_resid)))
+        log_ss_resid = math.log(ss_resid_s) + 2.0 * math.log(y_scale)
+        ll = 0.5 * (sum_log_w - n * (math.log(2.0 * math.pi) + 1.0 - math.log(n) + log_ss_resid))
         n_par = rank + 1
         aic_val = -2.0 * ll + 2.0 * n_par
         bic_val = -2.0 * ll + math.log(n) * n_par
@@ -325,10 +355,10 @@ def _fit_ols_core(
     if not compute_full_diagnostics:
         return res
 
-    # Influence & residual diagnostics matching R `stats`
+    # Influence & residual diagnostics matching R `stats` (all in O(1) scaled units)
     one_minus_h = np.maximum(1.0 - hat, 1e-15)
-    if math.isfinite(sigma) and sigma > 0.0:
-        rstd = (sq_w * resid) / (sigma * np.sqrt(one_minus_h))
+    if math.isfinite(sigma_s) and sigma_s > 0.0:
+        rstd = (sq_w * resid_s) / (sigma_s * np.sqrt(one_minus_h))
     else:
         rstd = np.full(n, float("nan"), dtype=np.float64)
 
@@ -345,20 +375,19 @@ def _fit_ols_core(
     dffits = rstud * np.sqrt(hat / one_minus_h)
 
     dfbetas_mat = np.full((n, p), float("nan"), dtype=np.float64)
-    if len(keep_idx) > 0 and df_resid > 1 and math.isfinite(sigma) and sigma > 0.0:
-        Xw_act = (X[:, keep_idx]) * sq_w[:, None]
-        _, R_act = np.linalg.qr(Xw_act, mode="reduced")
+    if len(keep_idx) > 0 and df_resid > 1 and math.isfinite(sigma_s) and sigma_s > 0.0:
+        Xw_act_s = (X[:, keep_idx] / col_scales[keep_idx][None, :]) * sq_w[:, None]
+        _, R_act = np.linalg.qr(Xw_act_s, mode="reduced")
         R_inv = np.linalg.inv(R_act)
-        xtx_inv_act = R_inv @ R_inv.T
-        denom_df = np.sqrt(np.maximum(np.diag(xtx_inv_act), 1e-15))
-        s_loo = sigma * np.sqrt(np.maximum((df_resid - rstd ** 2) / (df_resid - 1.0), 1e-15))
-        # (X^T W X)^{-1} x_i^T w_i r_i / (1 - h_i)
-        db_raw = (Xw_act @ xtx_inv_act) * ((sq_w * resid) / one_minus_h)[:, None]
-        dfbetas_mat[:, keep_idx] = db_raw / (s_loo[:, None] * denom_df[None, :])
+        xtx_inv_act_s = R_inv @ R_inv.T
+        denom_df = np.sqrt(np.maximum(np.diag(xtx_inv_act_s), 1e-15))
+        s_loo_s = sigma_s * np.sqrt(np.maximum((df_resid - rstd ** 2) / (df_resid - 1.0), 1e-15))
+        db_raw = (Xw_act_s @ xtx_inv_act_s) * ((sq_w * resid_s) / one_minus_h)[:, None]
+        dfbetas_mat[:, keep_idx] = db_raw / (s_loo_s[:, None] * denom_df[None, :])
 
-    dw_ac, dw_stat, dw_p = durbin_watson_stats(resid, X[:, keep_idx] if keep_idx else np.ones((n, 1)))
+    dw_ac, dw_stat, dw_p = durbin_watson_stats(resid_s, X[:, keep_idx] if keep_idx else np.ones((n, 1)))
     vifs = vif_from_vcov(
-        vcov,
+        vcov_s,
         dm.assign,
         dm.term_labels,
         dm.has_intercept,
@@ -367,17 +396,21 @@ def _fit_ols_core(
     )
     cdiag = collinearity_diagnostics(X[:, keep_idx]) if len(keep_idx) >= 1 else None
 
-    # Drop-1 sum of squares per term for multi-df terms (part & partial)
+    # Drop-1 sum of squares per term for multi-df terms (part & partial) in O(1) scaled units
     drop1_ss: dict[str, float] = {}
+    drop1_ss_s: dict[str, float] = {}
     for t_idx, t_lbl in enumerate(dm.term_labels, start=1):
         cols_keep = [c for c, a in enumerate(dm.assign) if a != t_idx]
         if not cols_keep:
-            drop1_ss[t_lbl] = ss_tot - ss_resid
+            d1_s = max(0.0, ss_tot_s - ss_resid_s)
         else:
-            X_sub = X[:, cols_keep] * sq_w[:, None]
-            beta_sub, *_ = np.linalg.lstsq(X_sub, y * sq_w, rcond=None)
-            ss_sub = float(np.sum((y * sq_w - X_sub @ beta_sub) ** 2))
-            drop1_ss[t_lbl] = max(0.0, ss_sub - ss_resid)
+            X_sub_s = (X[:, cols_keep] * sq_w[:, None]) / col_scales[cols_keep][None, :]
+            beta_sub_s, *_ = np.linalg.lstsq(X_sub_s, (y * sq_w) / y_scale, rcond=None)
+            ss_sub_s = float(np.sum(((y * sq_w) / y_scale - X_sub_s @ beta_sub_s) ** 2))
+            d1_s = max(0.0, ss_sub_s - ss_resid_s)
+        drop1_ss_s[t_lbl] = d1_s
+        with np.errstate(over="ignore"):
+            drop1_ss[t_lbl] = float(np.float64(d1_s) * y_scale_sq)
 
     res.update(
         {
@@ -391,6 +424,10 @@ def _fit_ols_core(
             "vifs": vifs,
             "colldiag": cdiag,
             "drop1_ss": drop1_ss,
+            "drop1_ss_s": drop1_ss_s,
+            "ss_tot_s": ss_tot_s,
+            "ss_resid_s": ss_resid_s,
+            "ss_reg_s": ss_reg_s,
         }
     )
     return res
@@ -1035,10 +1072,13 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
                 w_sum = float(np.sum(w_vals_model))
                 if w_sum <= 0.0:
                     return float("nan")
-                mu_w = float(np.sum(w_vals_model * arr) / w_sum)
-                var_w = float(np.sum(w_vals_model * ((arr - mu_w) ** 2)) / w_sum)
-                return math.sqrt(max(var_w, 0.0))
-            return float(np.std(arr, ddof=1)) if len(arr) > 1 else float("nan")
+                u, _, sc = safe_scale_vec(arr)
+                if sc == 0.0:
+                    return 0.0
+                mu_w = float(np.sum(w_vals_model * u) / w_sum)
+                var_w = float(np.sum(w_vals_model * ((u - mu_w) ** 2)) / w_sum)
+                return sc * math.sqrt(max(var_w, 0.0))
+            return safe_std(arr, ddof=1) if len(arr) > 1 else float("nan")
 
         y_sd = _sd_for_std(y_vals)
         coef_rows: list[dict[str, Any]] = []
@@ -1226,7 +1266,7 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
             arr = arr[np.isfinite(arr)]
             n_c = len(arr)
             mn = float(np.mean(arr)) if n_c > 0 else float("nan")
-            sd = float(np.std(arr, ddof=1)) if n_c > 1 else float("nan")
+            sd = safe_std(arr, ddof=1) if n_c > 1 else float("nan")
             se = sd / math.sqrt(n_c) if n_c > 1 and math.isfinite(sd) else float("nan")
             desc_rows.append({"var": disp_map[col], "N": n_c, "mean": mn, "SD": sd, "SE": se})
         report.table(
@@ -1355,11 +1395,11 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
                 "min": float(np.min(v)),
                 "max": float(np.max(v)),
                 "mean": float(np.mean(v)),
-                "sd": float(np.std(v, ddof=1)) if len(v) > 1 else 0.0,
+                "sd": safe_std(v, ddof=1) if len(v) > 1 else 0.0,
                 "n": int(len(v)),
             }
 
-        f_sd = float(np.std(final["fitted"], ddof=1)) if len(final["fitted"]) > 1 else float("nan")
+        f_sd = safe_std(final["fitted"], ddof=1) if len(final["fitted"]) > 1 else float("nan")
         z_pred = (
             (final["fitted"] - np.mean(final["fitted"])) / f_sd
             if math.isfinite(f_sd) and f_sd > 0.0
@@ -1391,10 +1431,13 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
         if pred_cols_idx:
             Xm = final_dm.X[:, pred_cols_idx]
             try:
-                cov_m = np.cov(Xm, rowvar=False)
-                inv_cov = np.linalg.pinv(np.atleast_2d(cov_m))
                 diff_m = Xm - np.mean(Xm, axis=0)
-                mahal = np.sum((diff_m @ inv_cov) * diff_m, axis=1)
+                col_sc = np.max(np.abs(diff_m), axis=0)
+                col_sc = np.where((col_sc > 0.0) & np.isfinite(col_sc), col_sc, 1.0)
+                diff_s = diff_m / col_sc[None, :]
+                cov_m = np.cov(diff_s, rowvar=False)
+                inv_cov = np.linalg.pinv(np.atleast_2d(cov_m))
+                mahal = np.sum((diff_s @ inv_cov) * diff_s, axis=1)
             except Exception:
                 pass
 

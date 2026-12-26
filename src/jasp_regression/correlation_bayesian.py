@@ -22,6 +22,8 @@ from ._common import (
     coerce_str_list,
     correlation_matrix_grid,
     extract_df_with_row_ids,
+    safe_scale_vec,
+    safe_std,
     scatter_with_fit,
 )
 
@@ -139,12 +141,14 @@ def _bcor_pair_base_step(
     xv, yv = _extract_pair_xy(df_pair, var_a, var_b)
     n = len(xv)
     base: dict[str, Any] | None = None
-    if n >= 3 and float(np.std(xv, ddof=1)) > 0.0 and float(np.std(yv, ddof=1)) > 0.0:
+    if n >= 3 and safe_std(xv, ddof=1) > 0.0 and safe_std(yv, ddof=1) > 0.0:
+        ux, _, _ = safe_scale_vec(xv)
+        uy, _, _ = safe_scale_vec(yv)
         try:
             if method == "pearson":
-                base = jb.pearson_bf(xv.tolist(), yv.tolist(), kappa=prior_width, alternative="two-sided", ci_level=0.95)
+                base = jb.pearson_bf(ux.tolist(), uy.tolist(), kappa=prior_width, alternative="two-sided", ci_level=0.95)
             elif method == "kendall":
-                base = jb.kendall_bf(xv.tolist(), yv.tolist(), kappa=prior_width, alternative="two-sided", ci_level=0.95)
+                base = jb.kendall_bf(ux.tolist(), uy.tolist(), kappa=prior_width, alternative="two-sided", ci_level=0.95)
         except Exception:
             base = None
     return {"n": int(n), "x": xv, "y": yv, "base": base}
@@ -190,11 +194,13 @@ def _bcor_spearman_impl(
     xv, yv = _extract_pair_xy(df_pair, var_a, var_b)
     n = len(xv)
     res: dict[str, Any] | None = None
-    if n >= 3 and float(np.std(xv, ddof=1)) > 0.0 and float(np.std(yv, ddof=1)) > 0.0:
+    if n >= 3 and safe_std(xv, ddof=1) > 0.0 and safe_std(yv, ddof=1) > 0.0:
+        ux, _, _ = safe_scale_vec(xv)
+        uy, _, _ = safe_scale_vec(yv)
         try:
             res = jb.spearman_bf(
-                xv.tolist(),
-                yv.tolist(),
+                ux.tolist(),
+                uy.tolist(),
                 kappa=prior_width,
                 alternative=alt_rs,
                 n_samples=1000,
@@ -420,11 +426,13 @@ def _bcor_seq_spearman_impl(
 
     def _eval_prefix(m_n: int) -> dict[str, Any] | None:
         xs, ys = x[:m_n], y[:m_n]
-        if float(np.std(xs, ddof=1)) <= 0.0 or float(np.std(ys, ddof=1)) <= 0.0:
+        if safe_std(xs, ddof=1) <= 0.0 or safe_std(ys, ddof=1) <= 0.0:
             return None
+        ux, _, _ = safe_scale_vec(xs)
+        uy, _, _ = safe_scale_vec(ys)
         return jb.spearman_bf(
-            xs.tolist(),
-            ys.tolist(),
+            ux.tolist(),
+            uy.tolist(),
             kappa=prior_width,
             alternative=alt_rs,
             n_samples=500,
@@ -764,16 +772,17 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
                 yv = np.asarray(cols_cc[vars_list[j]], dtype=np.float64)
                 ok_lin = np.isfinite(xv) & np.isfinite(yv)
                 xv, yv = xv[ok_lin], yv[ok_lin]
-                if len(xv) < 5 or float(np.std(xv, ddof=1)) <= 0.0:
+                if len(xv) < 5 or safe_std(xv, ddof=1) <= 0.0 or safe_std(yv, ddof=1) <= 0.0:
                     continue
-                xc = xv - float(np.mean(xv))
-                X_mat = np.column_stack([np.ones_like(xc), xc, xc * xc])
+                ux, _, _ = safe_scale_vec(xv)
+                uy, _, _ = safe_scale_vec(yv)
+                X_mat = np.column_stack([np.ones_like(ux), ux, ux * ux])
                 Q_poly, _ = np.linalg.qr(X_mat)
                 p1 = Q_poly[:, 1]
                 p2 = Q_poly[:, 2]
                 try:
                     bres = jb.bas_lm(
-                        yv.tolist(),
+                        uy.tolist(),
                         [p1.tolist(), p2.tolist()],
                         names=["p1", "p2"],
                         prior="jzs",

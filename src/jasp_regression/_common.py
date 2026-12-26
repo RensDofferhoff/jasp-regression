@@ -809,6 +809,120 @@ def cov2cor(V: np.ndarray) -> np.ndarray:
     return R
 
 
+def safe_std(arr: np.ndarray, *, ddof: int = 1) -> float:
+    """Scale-invariant standard deviation avoiding overflow on 1e200 and underflow on 1e-200."""
+    a = np.asarray(arr, dtype=np.float64)
+    n = len(a)
+    if n <= ddof or not bool(np.all(np.isfinite(a))):
+        return float("nan")
+    if bool(np.all(a == a[0])):
+        return 0.0
+    mu = float(np.mean(a))
+    if not math.isfinite(mu):
+        s_abs = float(np.max(np.abs(a)))
+        if s_abs == 0.0 or not math.isfinite(s_abs):
+            return float("nan")
+        mu = float(np.mean(a / s_abs)) * s_abs
+    d = a - mu
+    sc = float(np.max(np.abs(d)))
+    if sc == 0.0:
+        return 0.0
+    if not math.isfinite(sc):
+        return float("nan")
+    ds = d / sc
+    return float(sc * math.sqrt(float(np.dot(ds, ds)) / float(n - ddof)))
+
+
+def safe_scale_vec(arr: np.ndarray) -> tuple[np.ndarray, float, float]:
+    """Return `(centered_scaled, mean, scale)` where `scale = max(|arr - mean|)`."""
+    a = np.asarray(arr, dtype=np.float64)
+    if a.size == 0:
+        return a, 0.0, 0.0
+    mu = float(np.mean(a))
+    if not math.isfinite(mu):
+        s_abs = float(np.max(np.abs(a)))
+        if s_abs == 0.0 or not math.isfinite(s_abs):
+            return np.zeros_like(a), float("nan"), 0.0
+        mu = float(np.mean(a / s_abs)) * s_abs
+    d = a - mu
+    sc = float(np.max(np.abs(d)))
+    if sc == 0.0 or not math.isfinite(sc):
+        return np.zeros_like(a), mu, 0.0
+    return d / sc, mu, sc
+
+
+def safe_corrcoef_pair(x: np.ndarray, y: np.ndarray) -> float:
+    """Scale-invariant Pearson correlation between equal-length finite arrays."""
+    if len(x) < 2:
+        return float("nan")
+    ux, _, sx = safe_scale_vec(x)
+    uy, _, sy = safe_scale_vec(y)
+    if sx == 0.0 or sy == 0.0:
+        return float("nan")
+    denom = math.sqrt(float(np.dot(ux, ux)) * float(np.dot(uy, uy)))
+    if denom == 0.0 or not math.isfinite(denom):
+        return float("nan")
+    return float(max(-1.0, min(1.0, float(np.dot(ux, uy)) / denom)))
+
+
+def safe_cov_pair(x: np.ndarray, y: np.ndarray, *, ddof: int = 1) -> float:
+    """Scale-safe sample covariance between equal-length finite arrays."""
+    n = len(x)
+    if n <= ddof:
+        return float("nan")
+    ux, _, sx = safe_scale_vec(x)
+    uy, _, sy = safe_scale_vec(y)
+    if sx == 0.0 or sy == 0.0:
+        return 0.0
+    sc_cov = float(np.dot(ux, uy)) / float(n - ddof)
+    with np.errstate(over="ignore"):
+        return float((np.float64(sc_cov) * np.float64(sx)) * np.float64(sy))
+
+
+def safe_corrcoef_matrix(M: np.ndarray) -> np.ndarray:
+    """Scale-invariant Pearson correlation matrix for `(n, p)` array `M`."""
+    arr = np.asarray(M, dtype=np.float64)
+    p = arr.shape[1]
+    U = np.zeros_like(arr, dtype=np.float64)
+    valid = np.ones(p, dtype=bool)
+    for j in range(p):
+        u, _, s = safe_scale_vec(arr[:, j])
+        if s <= 0.0:
+            valid[j] = False
+        else:
+            norm = math.sqrt(float(np.dot(u, u)))
+            if norm <= 0.0:
+                valid[j] = False
+            else:
+                U[:, j] = u / norm
+    R = np.clip(U.T @ U, -1.0, 1.0)
+    for j in range(p):
+        if not valid[j]:
+            R[j, :] = float("nan")
+            R[:, j] = float("nan")
+        else:
+            R[j, j] = 1.0
+    return R
+
+
+def safe_multivariate_shapiro(mat: np.ndarray) -> tuple[float, float]:
+    """Scale-safe wrapper around `multivariate_shapiro` preventing overflow/underflow."""
+    arr = np.asarray(mat, dtype=np.float64)
+    if arr.ndim == 2 and arr.size > 0:
+        arr = arr[np.all(np.isfinite(arr), axis=1)]
+        if arr.shape[0] >= 12 and arr.shape[1] >= 2:
+            xc = arr - np.mean(arr, axis=0, keepdims=True)
+            col_sc = np.max(np.abs(xc), axis=0)
+            nz = col_sc[col_sc > 0.0]
+            if nz.size == arr.shape[1]:
+                ratio = float(np.max(nz) / np.min(nz))
+                if ratio > 1e6:
+                    arr = xc / col_sc[None, :]
+                else:
+                    arr = xc / float(np.max(nz))
+    return multivariate_shapiro(arr)
+
+
 def vif_from_vcov(
     vcov: np.ndarray,
     assign: Sequence[int],
@@ -830,6 +944,8 @@ def vif_from_vcov(
     if V.shape[0] == 0:
         return None
     R = cov2cor(V)
+    if not np.all(np.isfinite(R)):
+        return None
     sign, logdet_r = np.linalg.slogdet(R)
     if sign <= 0 or not math.isfinite(logdet_r):
         return None
@@ -863,10 +979,14 @@ def collinearity_diagnostics(X: np.ndarray) -> dict[str, Any] | None:
     """Belsley-Kuh-Welsch eigenvalues, condition indices, and variance proportions."""
     if X.ndim != 2 or X.shape[1] < 1:
         return None
-    norms = np.sqrt(np.sum(X ** 2, axis=0))
+    col_sc = np.max(np.abs(X), axis=0)
+    if np.any(col_sc <= 0.0) or not np.all(np.isfinite(col_sc)):
+        return None
+    Xs = X / col_sc[None, :]
+    norms = np.sqrt(np.sum(Xs ** 2, axis=0))
     if np.any(norms <= 0.0):
         return None
-    Z = X / norms[None, :]
+    Z = Xs / norms[None, :]
     evals, evecs = np.linalg.eigh(Z.T @ Z)
     order = np.argsort(evals)[::-1]
     eig = np.maximum(evals[order], 0.0)
@@ -889,14 +1009,20 @@ def collinearity_diagnostics(X: np.ndarray) -> dict[str, Any] | None:
 def durbin_watson_stats(resid: np.ndarray, X: np.ndarray) -> tuple[float, float, float]:
     """Durbin-Watson lag-1 AC, DW statistic, and two-sided p-value matching `lmtest::dwtest`."""
     n = len(resid)
-    ss = float(np.sum(resid ** 2))
-    if n < 3 or ss <= 0.0:
+    r_sc = float(np.max(np.abs(resid))) if n > 0 else 0.0
+    if n < 3 or r_sc <= 0.0 or not math.isfinite(r_sc):
         return float("nan"), float("nan"), float("nan")
-    dw = float(np.sum(np.diff(resid) ** 2)) / ss
-    ac = float(np.sum(resid[1:] * resid[:-1])) / ss
+    rs = resid / r_sc
+    ss = float(np.sum(rs ** 2))
+    if ss <= 0.0:
+        return float("nan"), float("nan"), float("nan")
+    dw = float(np.sum(np.diff(rs) ** 2)) / ss
+    ac = float(np.sum(rs[1:] * rs[:-1])) / ss
 
     # Compute tr(MA) and tr((MA)^2) in O(n * p^2) without forming n x n matrices!
-    Q, _ = np.linalg.qr(X, mode="reduced")
+    col_sc = np.max(np.abs(X), axis=0) if X.size else np.ones(X.shape[1], dtype=np.float64)
+    col_sc = np.where((col_sc > 0.0) & np.isfinite(col_sc), col_sc, 1.0)
+    Q, _ = np.linalg.qr(X / col_sc[None, :], mode="reduced")
     p_rank = Q.shape[1]
     df_r = n - p_rank
     if df_r <= 0:
@@ -969,10 +1095,21 @@ def mardia_test(mat: np.ndarray) -> dict[str, float]:
             "kurt_stat": float("nan"),
             "kurt_p": float("nan"),
         }
-    S = np.cov(mat, rowvar=False) * (n - 1.0) / n
-    S_inv = np.linalg.pinv(S)
     xc = mat - np.mean(mat, axis=0)
-    D = xc @ S_inv @ xc.T
+    col_sc = np.max(np.abs(xc), axis=0)
+    if np.any(col_sc <= 0.0) or not np.all(np.isfinite(col_sc)):
+        return {
+            "skew": float("nan"),
+            "skew_stat": float("nan"),
+            "skew_p": float("nan"),
+            "kurt": float("nan"),
+            "kurt_stat": float("nan"),
+            "kurt_p": float("nan"),
+        }
+    xcs = xc / col_sc[None, :]
+    S = np.cov(xcs, rowvar=False) * (n - 1.0) / n
+    S_inv = np.linalg.pinv(S)
+    D = xcs @ S_inv @ xcs.T
     b1p = float(np.sum(D ** 3)) / (n ** 2)
     b2p = float(np.sum(np.diag(D) ** 2)) / n
     df_s = p * (p + 1) * (p + 2) / 6.0
@@ -1003,12 +1140,17 @@ def energy_normality_test(mat: np.ndarray, B: int = 199) -> tuple[float, float]:
         return float("nan"), float("nan")
 
     def _standardize(X: np.ndarray) -> np.ndarray | None:
-        S = np.atleast_2d(np.cov(X, rowvar=False))
+        xc = X - np.mean(X, axis=0)
+        col_sc = np.max(np.abs(xc), axis=0)
+        if np.any(col_sc <= 0.0) or not np.all(np.isfinite(col_sc)):
+            return None
+        xcs = xc / col_sc[None, :]
+        S = np.atleast_2d(np.cov(xcs, rowvar=False))
         evals, evecs = np.linalg.eigh(S)
         if np.any(evals <= 1e-10):
             return None
         inv_sqrt = (evecs / np.sqrt(evals)) @ evecs.T
-        return (X - np.mean(X, axis=0)) @ inv_sqrt
+        return xcs @ inv_sqrt
 
     z = _standardize(mat)
     if z is None:
@@ -1306,30 +1448,34 @@ def scatter_with_fit(
 
     main_chart: alt.Chart | alt.LayerChart | alt.VConcatChart | alt.HConcatChart = base
     if show_pi and regression_type == "linear" and len(xc) >= 3 and float(np.ptp(xc)) > 0.0:
-        X_m = np.column_stack([np.ones(len(xc)), xc])
-        beta, *_ = np.linalg.lstsq(X_m, yc, rcond=None)
-        resid = yc - X_m @ beta
-        s2 = float(np.sum(resid ** 2)) / max(len(xc) - 2, 1)
-        xtx_inv = np.linalg.pinv(X_m.T @ X_m)
+        ux, mx, sx = safe_scale_vec(xc)
+        uy, my, sy = safe_scale_vec(yc)
+        if sx > 0.0 and sy > 0.0:
+            X_m = np.column_stack([np.ones(len(ux)), ux])
+            beta, *_ = np.linalg.lstsq(X_m, uy, rcond=None)
+            resid = uy - X_m @ beta
+            s2 = float(np.sum(resid ** 2)) / max(len(ux) - 2, 1)
+            xtx_inv = np.linalg.pinv(X_m.T @ X_m)
 
-        gx = np.linspace(float(xc.min()), float(xc.max()), 60)
-        Xg = np.column_stack([np.ones(len(gx)), gx])
-        gy = Xg @ beta
-        se_fit = np.sqrt(np.maximum(s2 * np.sum((Xg @ xtx_inv) * Xg, axis=1), 0.0))
-        t_pi = float(stats.t.ppf(0.5 + 0.5 * pi_level, df=max(len(xc) - 2, 1)))
-        se_pred = np.sqrt(np.maximum(s2 + se_fit ** 2, 0.0))
+            gx = np.linspace(float(xc.min()), float(xc.max()), 60)
+            gx_u = (gx - mx) / sx
+            Xg = np.column_stack([np.ones(len(gx_u)), gx_u])
+            gy = my + sy * (Xg @ beta)
+            se_fit_u = np.sqrt(np.maximum(s2 * np.sum((Xg @ xtx_inv) * Xg, axis=1), 0.0))
+            t_pi = float(stats.t.ppf(0.5 + 0.5 * pi_level, df=max(len(ux) - 2, 1)))
+            se_pred = sy * np.sqrt(np.maximum(s2 + se_fit_u ** 2, 0.0))
 
-        x_enc = alt.X("x:Q", title=x_label, scale=alt.Scale(zero=False))
-        y_enc = alt.Y("y:Q", title=y_label, scale=alt.Scale(zero=False))
-        pi_layers = [
-            alt.Chart(pl.DataFrame({"x": gx.tolist(), "y": (gy - t_pi * se_pred).tolist()}))
-            .mark_line(strokeDash=[4, 4], strokeWidth=1.4, opacity=0.7, clip=True)
-            .encode(x=x_enc, y=y_enc),
-            alt.Chart(pl.DataFrame({"x": gx.tolist(), "y": (gy + t_pi * se_pred).tolist()}))
-            .mark_line(strokeDash=[4, 4], strokeWidth=1.4, opacity=0.7, clip=True)
-            .encode(x=x_enc, y=y_enc),
-        ]
-        main_chart = alt.layer(base, *pi_layers).properties(width=width, height=height)
+            x_enc = alt.X("x:Q", title=x_label, scale=alt.Scale(zero=False))
+            y_enc = alt.Y("y:Q", title=y_label, scale=alt.Scale(zero=False))
+            pi_layers = [
+                alt.Chart(pl.DataFrame({"x": gx.tolist(), "y": (gy - t_pi * se_pred).tolist()}))
+                .mark_line(strokeDash=[4, 4], strokeWidth=1.4, opacity=0.7, clip=True)
+                .encode(x=x_enc, y=y_enc),
+                alt.Chart(pl.DataFrame({"x": gx.tolist(), "y": (gy + t_pi * se_pred).tolist()}))
+                .mark_line(strokeDash=[4, 4], strokeWidth=1.4, opacity=0.7, clip=True)
+                .encode(x=x_enc, y=y_enc),
+            ]
+            main_chart = alt.layer(base, *pi_layers).properties(width=width, height=height)
 
     if stat_text:
         hdr = (
@@ -1343,7 +1489,7 @@ def scatter_with_fit(
     if show_density and len(xc) >= 3:
         edges_x = (
             jg.histogram_bin_edges(xc, bin_width_type="sturges")[0]
-            if len(xc) >= 2 and float(np.std(xc, ddof=1)) > 0.0
+            if len(xc) >= 2 and safe_std(xc, ddof=1) > 0.0
             else None
         )
         hx = jg.histogram(
@@ -1398,14 +1544,18 @@ def correlation_matrix_grid(
             alt.Chart(pt_df).mark_circle(size=22, opacity=0.6, clip=True).encode(x=x_e, y=y_e)
         ]
         if float(np.ptp(xc)) > 0.0:
-            slope, inter = np.polyfit(xc, yc, 1)
-            gx = [float(xc.min()), float(xc.max())]
-            gy = [float(inter + slope * gx[0]), float(inter + slope * gx[1])]
-            sub_layers.append(
-                alt.Chart(pl.DataFrame({"x": gx, "y": gy}))
-                .mark_line(strokeWidth=1.5, clip=True)
-                .encode(x=x_e, y=y_e)
-            )
+            ux, mx, sx = safe_scale_vec(xc)
+            uy, my, sy = safe_scale_vec(yc)
+            if sx > 0.0:
+                sxx = float(np.dot(ux, ux))
+                slope_s = float(np.dot(ux, uy)) / sxx if sxx > 0.0 else 0.0
+                gx = [float(xc.min()), float(xc.max())]
+                gy = [my + sy * slope_s * ((gx[0] - mx) / sx), my + sy * slope_s * ((gx[1] - mx) / sx)]
+                sub_layers.append(
+                    alt.Chart(pl.DataFrame({"x": gx, "y": gy}))
+                    .mark_line(strokeWidth=1.5, clip=True)
+                    .encode(x=x_e, y=y_e)
+                )
         return alt.layer(*sub_layers).properties(width=cell_size, height=cell_size)
 
     vrows: list[alt.HConcatChart] = []
@@ -1420,7 +1570,7 @@ def correlation_matrix_grid(
                 if show_density and len(vals) >= 3 and float(np.ptp(vals)) > 0.0:
                     edges_i = (
                         jg.histogram_bin_edges(vals, bin_width_type="sturges")[0]
-                        if len(vals) >= 2 and float(np.std(vals, ddof=1)) > 0.0
+                        if len(vals) >= 2 and safe_std(vals, ddof=1) > 0.0
                         else None
                     )
                     hcells.append(
@@ -1471,7 +1621,7 @@ def correlation_matrix_grid(
                     xv = np.asarray(columns[i], dtype=np.float64)
                     yv = np.asarray(columns[j], dtype=np.float64)
                     ok = np.isfinite(xv) & np.isfinite(yv)
-                    val = float(np.corrcoef(xv[ok], yv[ok])[0, 1]) if np.sum(ok) >= 3 else float("nan")
+                    val = safe_corrcoef_pair(xv[ok], yv[ok]) if np.sum(ok) >= 3 else float("nan")
                 txt = f"{stat_prefix} = {val:.3f}" if math.isfinite(val) else "NA"
                 hcells.append(
                     alt.Chart(pl.DataFrame([{"lbl": txt}]))

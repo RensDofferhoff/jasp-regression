@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import secrets
 from typing import Any, Literal
 
@@ -170,7 +171,23 @@ def _bas_glm_impl(
 ) -> dict[str, Any]:
     import jaspbayes_rs as jb
 
-    x_cols = [X_full[:, j].tolist() for j in range(1, X_full.shape[1])]
+    n = len(y01)
+    # Rescale extreme-scale X columns (>1e50 or <1e-50) to O(1) before calling jaspbayes_rs.bas_glm_logistic
+    # to avoid nalgebra SVD panic / underflow; no-op on normal-scale inputs.
+    x_cols: list[list[float]] = []
+    x_scales: list[float] = []
+    any_x_changed = False
+    for j in range(1, X_full.shape[1]):
+        col = X_full[:, j]
+        xm = float(np.mean(col)) if n > 0 else 0.0
+        xs = float(np.max(np.abs(col - xm))) if n > 0 else 0.0
+        if math.isfinite(xs) and (xs > 1e50 or (0.0 < xs < 1e-50)):
+            x_cols.append(((col - xm) / xs).tolist())
+            x_scales.append(xs)
+            any_x_changed = True
+        else:
+            x_cols.append(col.tolist())
+            x_scales.append(1.0)
     y_list = y01.astype(np.float64).tolist()
     w_list = w_vec.tolist() if w_vec is not None else None
     mp_rs = _MODEL_PRIOR_MAP.get(m_prior, "beta-binomial")
@@ -185,7 +202,7 @@ def _bas_glm_impl(
     eff_cch_s = 0.0 if cch_s is None else float(cch_s)
     g_val = float(len(y01)) if (g_prior_type is None or g_prior_type == "n") else max(float(1.0 if g_alpha is None else g_alpha), 1e-6)
 
-    return jb.bas_glm_logistic(
+    res = jb.bas_glm_logistic(
         y_list,
         x_cols,
         names=pred_names,
@@ -210,6 +227,31 @@ def _bas_glm_impl(
         groups=groups,
         parents=parents,
     )
+    if not any_x_changed:
+        return res
+    out = dict(res)
+    mults = [1.0, *(1.0 / xs for xs in x_scales)]
+    new_models = []
+    for m in res.get("models", []):
+        mc = dict(m)
+        if "cond_mean" in mc:
+            mc["cond_mean"] = [mu_i * float(v) for mu_i, v in zip(mults, mc["cond_mean"])]
+        if "cond_sd" in mc:
+            mc["cond_sd"] = [abs(mu_i) * float(v) for mu_i, v in zip(mults, mc["cond_sd"])]
+        new_models.append(mc)
+    out["models"] = new_models
+    new_coefs = []
+    for idx_c, c in enumerate(res.get("coefficients", [])):
+        cc = dict(c)
+        mu_i = mults[idx_c] if idx_c < len(mults) else 1.0
+        for fk in ("post_mean", "ci_lower", "ci_upper"):
+            if fk in cc and cc[fk] is not None:
+                cc[fk] = mu_i * float(cc[fk])
+        if "post_sd" in cc and cc["post_sd"] is not None:
+            cc["post_sd"] = abs(mu_i) * float(cc["post_sd"])
+        new_coefs.append(cc)
+    out["coefficients"] = new_coefs
+    return out
 
 
 @jasp.step(cache="auto")

@@ -24,6 +24,12 @@ from ._common import (
     multivariate_shapiro,
     normalize_ci_level,
     royston_test,
+    safe_corrcoef_matrix,
+    safe_corrcoef_pair,
+    safe_cov_pair,
+    safe_multivariate_shapiro,
+    safe_scale_vec,
+    safe_std,
     scatter_with_fit,
     spearman_p_value,
     vovk_sellke_mpr,
@@ -118,10 +124,10 @@ def _partial_corr_one(
         return float("nan"), float("nan"), float("nan"), float("nan")
     M = np.column_stack([x, y, Z])
     if method == "pearson":
-        R = np.corrcoef(M, rowvar=False)
+        R = safe_corrcoef_matrix(M)
     elif method == "spearman":
         Mr = np.column_stack([stats.rankdata(M[:, j]) for j in range(M.shape[1])])
-        R = np.corrcoef(Mr, rowvar=False)
+        R = safe_corrcoef_matrix(Mr)
     else:
         k = M.shape[1]
         R = np.eye(k, dtype=np.float64)
@@ -182,7 +188,7 @@ def _partial_corr_one(
     if method == "pearson":
         rx, ry = _residualize_pair(x, y, Z)
         if len(rx) >= 2:
-            cov_val = float(np.cov(rx, ry, ddof=1)[0, 1])
+            cov_val = safe_cov_pair(rx, ry, ddof=1)
         if abs(r_val) < 1.0:
             fish_z = float(math.atanh(r_val))
     return r_val, p_val, cov_val, fish_z
@@ -232,7 +238,7 @@ def _cor_pair_p_values(
     method: str,
 ) -> dict[str, float]:
     """Compute exact/asymptotic p-values for all 3 alternatives so toggling alternative hits cache."""
-    if not (n >= 3 and float(np.std(xv, ddof=1)) > 0.0 and float(np.std(yv, ddof=1)) > 0.0):
+    if not (n >= 3 and safe_std(xv, ddof=1) > 0.0 and safe_std(yv, ddof=1) > 0.0):
         return {"twoSided": float("nan"), "greater": float("nan"), "less": float("nan")}
     if Zv is not None:
         out_p: dict[str, float] = {}
@@ -241,10 +247,12 @@ def _cor_pair_p_values(
             out_p[alt] = p_v
         return out_p
     if method == "pearson":
+        ux, _, _ = safe_scale_vec(xv)
+        uy, _, _ = safe_scale_vec(yv)
         return {
-            "twoSided": float(stats.pearsonr(xv, yv, alternative="two-sided").pvalue),
-            "greater": float(stats.pearsonr(xv, yv, alternative="greater").pvalue),
-            "less": float(stats.pearsonr(xv, yv, alternative="less").pvalue),
+            "twoSided": float(stats.pearsonr(ux, uy, alternative="two-sided").pvalue),
+            "greater": float(stats.pearsonr(ux, uy, alternative="greater").pvalue),
+            "less": float(stats.pearsonr(ux, uy, alternative="less").pvalue),
         }
     if method == "spearman":
         has_ties = len(np.unique(xv)) < n or len(np.unique(yv)) < n
@@ -292,11 +300,11 @@ def _cor_pair_core_step(
 
     raw_cov = float("nan")
     r_val = float("nan")
-    if n >= 3 and float(np.std(xv, ddof=1)) > 0.0 and float(np.std(yv, ddof=1)) > 0.0:
-        raw_cov = float(np.cov(xv, yv, ddof=1)[0, 1])
+    if n >= 3 and safe_std(xv, ddof=1) > 0.0 and safe_std(yv, ddof=1) > 0.0:
+        raw_cov = safe_cov_pair(xv, yv, ddof=1)
         if Zv is None:
             if method == "pearson":
-                r_val = float(stats.pearsonr(xv, yv, alternative="two-sided").statistic)
+                r_val = safe_corrcoef_pair(xv, yv)
             elif method == "spearman":
                 r_val = float(stats.spearmanr(xv, yv).statistic)
             else:
@@ -329,13 +337,13 @@ def _cor_pair_core_step(
 
 
 def _stat_cor_vec(x: np.ndarray, y: np.ndarray, Z: np.ndarray | None, method: str) -> float:
-    if len(x) < 3 or float(np.std(x, ddof=1)) <= 0.0 or float(np.std(y, ddof=1)) <= 0.0:
+    if len(x) < 3 or safe_std(x, ddof=1) <= 0.0 or safe_std(y, ddof=1) <= 0.0:
         return float("nan")
     if Z is not None:
         r_v, _, _, _ = _partial_corr_one(x, y, Z, method, "twoSided")  # type: ignore[arg-type]
         return r_v
     if method == "pearson":
-        return float(np.corrcoef(x, y)[0, 1])
+        return safe_corrcoef_pair(x, y)
     if method == "spearman":
         return float(stats.spearmanr(x, y).statistic)
     return float(stats.kendalltau(x, y, variant="b").statistic)
@@ -715,7 +723,7 @@ def Correlation(data: jasp.Dataset, opts: CorrelationOptions) -> jasp.Report:
             vals = vals[np.isfinite(vals)]
             n_c = len(vals)
             mn = float(np.mean(vals)) if n_c > 0 else float("nan")
-            sd = float(np.std(vals, ddof=1)) if n_c > 1 else float("nan")
+            sd = safe_std(vals, ddof=1) if n_c > 1 else float("nan")
             se = sd / math.sqrt(n_c) if n_c > 1 and math.isfinite(sd) else float("nan")
             d_rows.append({"var": disp_map[col], "N": n_c, "mean": mn, "SD": sd, "SE": se})
         report.table(
@@ -745,8 +753,9 @@ def Correlation(data: jasp.Dataset, opts: CorrelationOptions) -> jasp.Report:
                 ok = np.isfinite(xv) & np.isfinite(yv)
                 xc, yc = xv[ok], yv[ok]
                 n_ij = len(xc)
-                cp_val = float(np.sum((xc - np.mean(xc)) * (yc - np.mean(yc)))) if n_ij > 0 else float("nan")
-                cv_val = cp_val / (n_ij - 1) if n_ij > 1 else float("nan")
+                cv_val = safe_cov_pair(xc, yc, ddof=1) if n_ij > 1 else float("nan")
+                with np.errstate(over="ignore"):
+                    cp_val = float(np.float64(cv_val) * (n_ij - 1)) if (n_ij > 1 and not math.isnan(cv_val)) else (0.0 if n_ij == 1 else float("nan"))
                 cp_rows.append(
                     {
                         "variable1": disp_vars[i],
@@ -784,10 +793,10 @@ def Correlation(data: jasp.Dataset, opts: CorrelationOptions) -> jasp.Report:
             mv_comp = core.get("mv_complete", {})
             for grp_lbl in ("All", "Conditioned", "Conditioning", "Residuals"):
                 mat_g = mv_comp.get(grp_lbl)
-                w_g, p_g = multivariate_shapiro(mat_g) if mat_g is not None else (float("nan"), float("nan"))
+                w_g, p_g = safe_multivariate_shapiro(mat_g) if mat_g is not None else (float("nan"), float("nan"))
                 mv_rows.append({"vars": grp_lbl, "test": "Shapiro-Wilk", "statistic": w_g, "p": p_g})
         elif opts.assumptionCheckMultivariateShapiro:
-            w, pv = multivariate_shapiro(mv_raw)
+            w, pv = safe_multivariate_shapiro(mv_raw)
             mv_rows.append({"test": "Shapiro-Wilk", "statistic": w, "p": pv})
         if opts.assumptionCheckMultivariateRoyston:
             h, pv = royston_test(mv_raw)
@@ -833,7 +842,7 @@ def Correlation(data: jasp.Dataset, opts: CorrelationOptions) -> jasp.Report:
                 pm = np.column_stack([rec["x"], rec["y"]])
                 pair_lbl = f"{disp_vars[i]} - {disp_vars[j]}"
                 if opts.assumptionCheckPairwiseShapiro:
-                    w, pv = multivariate_shapiro(pm)
+                    w, pv = safe_multivariate_shapiro(pm)
                     pw_rows.append({"pair": pair_lbl, "test": "Shapiro-Wilk", "statistic": w, "p": pv})
                 if opts.assumptionCheckPairwiseRoyston:
                     h, pv = royston_test(pm)
