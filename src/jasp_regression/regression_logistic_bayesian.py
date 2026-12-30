@@ -8,118 +8,81 @@ from typing import Any, Literal
 
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import Field, model_validator
 
 import jasp
 
 from ._common import (
     build_design_matrix,
-    coerce_float,
-    coerce_single_str,
-    coerce_str_list,
     extract_df_with_row_ids,
     factor_levels_and_codes,
     format_level_value,
-    normalize_ci_level,
     parse_flat_terms,
 )
 from .regression_bayesian_common import _bas_cond_step, build_groups_and_parents, emit_bas_report
 
 
-class RegressionLogisticBayesianOptions(BaseModel):
+class RegressionLogisticBayesianOptions(jasp.OptionsModel):
     modelTerms: Any = Field(default_factory=list)
-    dependent: str = jasp.Var()
-    covariates: list[str] = jasp.Vars(min_numeric_levels=2)
-    factors: list[str] = jasp.Vars(min_levels=2)
-    weights: str = jasp.Var()
-    posteriorSummaryTable: bool = False
+    dependent: jasp.QmlVar = jasp.Var()
+    covariates: jasp.QmlVars = jasp.Vars(min_numeric_levels=2)
+    factors: jasp.QmlVars = jasp.Vars(min_levels=2)
+    weights: jasp.QmlVar = jasp.Var()
+    posteriorSummaryTable: jasp.QmlBool = False
     effectsType: Literal["allModels", "matchedModels"] = "allModels"
-    posteriorSummaryPlot: bool = False
-    posteriorSummaryPlotWithoutIntercept: bool = False
+    posteriorSummaryPlot: jasp.QmlBool = False
+    posteriorSummaryPlotWithoutIntercept: jasp.QmlBool = False
     summaryType: Literal["best", "complex", "median", "averaged"] = "averaged"
-    posteriorSummaryPlotCiLevel: float = 0.95
+    posteriorSummaryPlotCiLevel: jasp.QmlCI = 0.95
     bayesFactorOrder: Literal["bestModelTop", "nullModelTop"] = "bestModelTop"
     modelsShown: Literal["unlimited", "limited"] = "limited"
-    numModelsShown: int = 10
-    descriptives: bool = False
-    inclusionProbabilitiesPlot: bool = False
-    marginalPosteriorPlot: bool = False
-    logPosteriorOddsPlot: bool = False
-    modelComplexityPlot: bool = False
-    modelProbabilitiesPlot: bool = False
-    residualsVsFittedPlot: bool = False
-    qqPlot: bool = False
+    numModelsShown: jasp.QmlInt = 10
+    descriptives: jasp.QmlBool = False
+    inclusionProbabilitiesPlot: jasp.QmlBool = False
+    marginalPosteriorPlot: jasp.QmlBool = False
+    logPosteriorOddsPlot: jasp.QmlBool = False
+    modelComplexityPlot: jasp.QmlBool = False
+    modelProbabilitiesPlot: jasp.QmlBool = False
+    residualsVsFittedPlot: jasp.QmlBool = False
+    qqPlot: jasp.QmlBool = False
     priorRegressionCoefficients: Literal[
         "aic", "bic", "ebLocal", "gPrior", "cch", "betaPrime", "instrinsic", "intrinsic", "robust"
     ] = "cch"
     gPriorType: Literal["n", "userDefined", "custom"] = "n"
-    gPriorAlpha: float = 1.0
-    cchPriorAlpha: float = 0.5
-    cchPriorBeta: float = 2.0
-    cchPriorS: float = 0.0
+    gPriorAlpha: jasp.QmlFloat = 1.0
+    cchPriorAlpha: jasp.QmlFloat = 0.5
+    cchPriorBeta: jasp.QmlFloat = 2.0
+    cchPriorS: jasp.QmlFloat = 0.0
     modelPrior: Literal["uniformSize", "betaBinomial", "uniform", "wilson", "castillo", "bernoulli"] = "uniformSize"
-    betaBinomialParamA: float = 1.0
-    betaBinomialParamB: float = 1.0
-    wilsonParamLambda: float = 1.0
-    castilloParamU: float = 1.0
-    bernoulliParam: float = 0.5
+    betaBinomialParamA: jasp.QmlFloat = 1.0
+    betaBinomialParamB: jasp.QmlFloat = 1.0
+    wilsonParamLambda: jasp.QmlFloat = 1.0
+    castilloParamU: jasp.QmlFloat = 1.0
+    bernoulliParam: jasp.QmlFloat = 0.5
     samplingMethod: Literal["bas", "mcmc"] = "bas"
-    numberOfModels: int = 0
-    samples: int = 0
-    numericalAccuracy: int = 1000
-    residualsSavedToData: bool = False
-    residualsSavedToDataColumn: str = ""
-    residualSdsSavedToData: bool = False
-    residualSdsSavedToDataColumn: str = ""
+    numberOfModels: jasp.QmlInt = 0
+    samples: jasp.QmlInt = 0
+    numericalAccuracy: jasp.QmlInt = 1000
+    residualsSavedToData: jasp.QmlBool = False
+    residualsSavedToDataColumn: jasp.QmlStr = ""
+    residualSdsSavedToData: jasp.QmlBool = False
+    residualSdsSavedToDataColumn: jasp.QmlStr = ""
     bayesFactorType: Literal["BF10", "BF01", "LogBF10"] = "BF10"
-    setSeed: bool = False
-    seed: int = 1
-    plotWidth: int = 480
-    plotHeight: int = 320
-
-    @field_validator("dependent", "weights", mode="before")
-    @classmethod
-    def _coerce_single(cls, v: Any) -> str:
-        return coerce_single_str(v)
-
-    @field_validator("covariates", "factors", mode="before")
-    @classmethod
-    def _coerce_list(cls, v: Any) -> list[str]:
-        return coerce_str_list(v)
+    setSeed: jasp.QmlBool = False
+    seed: jasp.QmlInt = 1
+    plotWidth: jasp.QmlInt = 480
+    plotHeight: jasp.QmlInt = 320
 
     @model_validator(mode="before")
     @classmethod
-    def _coerce_qml(cls, data: Any) -> Any:
+    def _normalize_legacy_priors(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             return data
         out = dict(data)
-        if "posteriorSummaryPlotCiLevel" in out:
-            out["posteriorSummaryPlotCiLevel"] = normalize_ci_level(out["posteriorSummaryPlotCiLevel"])
-        has_g_alpha = "gPriorAlpha" in out and out["gPriorAlpha"] is not None
-        for k, dft in (
-            ("gPriorAlpha", 1.0),
-            ("cchPriorAlpha", 0.5),
-            ("cchPriorBeta", 2.0),
-            ("cchPriorS", 0.0),
-            ("betaBinomialParamA", 1.0),
-            ("betaBinomialParamB", 1.0),
-            ("wilsonParamLambda", 1.0),
-            ("castilloParamU", 1.0),
-            ("bernoulliParam", 0.5),
-        ):
-            if k in out:
-                fv = coerce_float(out[k], dft)
-                if fv is not None:
-                    out[k] = float(fv)
-        if has_g_alpha and "gPriorType" not in out and out.get("priorRegressionCoefficients") == "gPrior":
+        if "gPriorAlpha" in out and out["gPriorAlpha"] is not None and "gPriorType" not in out and out.get("priorRegressionCoefficients") == "gPrior":
             out["gPriorType"] = "userDefined"
         if out.get("gPriorType") == "custom":
             out["gPriorType"] = "userDefined"
-        for k in ("numModelsShown", "numberOfModels", "samples", "numericalAccuracy", "seed", "plotWidth", "plotHeight"):
-            if k in out:
-                fv = coerce_float(out[k])
-                if fv is not None:
-                    out[k] = int(round(fv))
         return out
 
 

@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import Field, field_validator
 from scipy import special, stats
 
 import jasp
@@ -17,9 +17,6 @@ import jasp_graphs as jg
 import jaspbayes_rs as jb
 
 from ._common import (
-    coerce_float,
-    coerce_pairs,
-    coerce_str_list,
     correlation_matrix_grid,
     extract_df_with_row_ids,
     safe_scale_vec,
@@ -28,71 +25,46 @@ from ._common import (
 )
 
 
-class CorrelationBayesianOptions(BaseModel):
-    variables: list[str] = jasp.Vars(min_numeric_levels=2)
-    pearson: bool = True
-    spearman: bool = False
-    kendall: bool = False
-    pairwiseDisplay: bool = True
-    bayesFactorReport: bool = True
-    supportCorrelationFlagged: bool = False
-    sampleSize: bool = False
-    posteriorMedian: bool = False
-    ci: bool = False
-    ciLevel: float = 0.95
-    linearityTest: bool = False
+class CorrelationBayesianOptions(jasp.OptionsModel):
+    variables: jasp.QmlVars = jasp.Vars(min_numeric_levels=2)
+    pearson: jasp.QmlBool = True
+    spearman: jasp.QmlBool = False
+    kendall: jasp.QmlBool = False
+    pairwiseDisplay: jasp.QmlBool = True
+    bayesFactorReport: jasp.QmlBool = True
+    supportCorrelationFlagged: jasp.QmlBool = False
+    sampleSize: jasp.QmlBool = False
+    posteriorMedian: jasp.QmlBool = False
+    ci: jasp.QmlBool = False
+    ciLevel: jasp.QmlCI = 0.95
+    linearityTest: jasp.QmlBool = False
     alternative: Literal["twoSided", "greater", "less"] = "twoSided"
-    matrixPlot: bool = False
-    matrixPlotDensity: bool = False
-    matrixPlotPosterior: bool = False
-    priorWidth: float = 1.0
-    variablePairs: list[tuple[str, str]] = Field(default_factory=list)
+    matrixPlot: jasp.QmlBool = False
+    matrixPlotDensity: jasp.QmlBool = False
+    matrixPlotPosterior: jasp.QmlBool = False
+    priorWidth: jasp.QmlFormula = 1.0
+    variablePairs: jasp.QmlPairs = Field(default_factory=list)
     pairsMethod: Literal["pearson", "spearman", "kendall"] = "pearson"
-    scatterPlot: bool = False
-    scatterPlotAdditionalInfo: bool = False
-    priorPosteriorPlot: bool = False
-    priorPosteriorPlotAdditionalEstimationInfo: bool = False
-    priorPosteriorPlotAdditionalTestingInfo: bool = False
-    bfRobustnessPlot: bool = False
-    bfRobustnessPlotAdditionalInfo: bool = False
-    bfSequentialPlot: bool = False
-    bfSequentialPlotAdditionalInfo: bool = False
+    scatterPlot: jasp.QmlBool = False
+    scatterPlotAdditionalInfo: jasp.QmlBool = False
+    priorPosteriorPlot: jasp.QmlBool = False
+    priorPosteriorPlotAdditionalEstimationInfo: jasp.QmlBool = False
+    priorPosteriorPlotAdditionalTestingInfo: jasp.QmlBool = False
+    bfRobustnessPlot: jasp.QmlBool = False
+    bfRobustnessPlotAdditionalInfo: jasp.QmlBool = False
+    bfSequentialPlot: jasp.QmlBool = False
+    bfSequentialPlotAdditionalInfo: jasp.QmlBool = False
     naAction: Literal["pairwise", "listwise"] = "pairwise"
     bayesFactorType: Literal["BF10", "BF01", "LogBF10"] = "BF10"
-    setSeed: bool = False
-    seed: int = 1
-    plotWidth: int = 480
-    plotHeight: int = 320
+    setSeed: jasp.QmlBool = False
+    seed: jasp.QmlInt = 1
+    plotWidth: jasp.QmlInt = 480
+    plotHeight: jasp.QmlInt = 320
 
-    @field_validator("variables", mode="before")
+    @field_validator("priorWidth", mode="after")
     @classmethod
-    def _coerce_vars(cls, v: Any) -> list[str]:
-        return coerce_str_list(v)
-
-    @field_validator("variablePairs", mode="before")
-    @classmethod
-    def _coerce_v_pairs(cls, v: Any) -> list[tuple[str, str]]:
-        return coerce_pairs(v)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_qml(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = dict(data)
-        if "ciLevel" in out:
-            fv = coerce_float(out["ciLevel"])
-            if fv is not None:
-                out["ciLevel"] = fv / 100.0 if 1.0 < fv <= 100.0 else fv
-        if "priorWidth" in out:
-            fv = jasp.parse_formula_num(out["priorWidth"], 1.0, "priorWidth")
-            out["priorWidth"] = max(0.003, float(fv))
-        for k in ("seed", "plotWidth", "plotHeight"):
-            if k in out:
-                fv = coerce_float(out[k])
-                if fv is not None:
-                    out[k] = int(round(fv))
-        return out
+    def _clamp_prior_width(cls, v: float) -> float:
+        return max(0.003, float(v))
 
 
 def _alt_to_rs(alt: Literal["twoSided", "greater", "less"]) -> str:

@@ -9,7 +9,7 @@ from typing import Any, Literal, Sequence
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import Field
 from scipy import optimize, special, stats
 
 import jasp
@@ -18,14 +18,10 @@ import jasp_graphs as jg
 from ._common import (
     DesignMatrix,
     build_design_matrix,
-    coerce_float,
-    coerce_single_str,
-    coerce_str_list,
     cov2cor,
     extract_df_with_row_ids,
     factor_levels_and_codes,
     format_level_value,
-    normalize_ci_level,
     p_adjust_multi,
     parse_flat_terms,
     plot_factor_residuals,
@@ -34,17 +30,16 @@ from ._common import (
     resolve_dm_labels,
     safe_std,
     scatter_with_fit,
-    unwrap_qml,
     vif_from_vcov,
 )
 
 
-class GeneralizedLinearModelOptions(BaseModel):
-    dependent: str = ""
-    covariates: list[str] = Field(default_factory=list)
-    factors: list[str] = Field(default_factory=list)
-    weights: str = ""
-    offset: str = ""
+class GeneralizedLinearModelOptions(jasp.OptionsModel):
+    dependent: jasp.QmlVar = ""
+    covariates: jasp.QmlVars = Field(default_factory=list)
+    factors: jasp.QmlVars = Field(default_factory=list)
+    weights: jasp.QmlVar = ""
+    offset: jasp.QmlVar = ""
     family: Literal[
         "bernoulli", "binomial", "gaussian", "gamma", "inverseGaussian", "poisson", "other"
     ] = "bernoulli"
@@ -52,97 +47,64 @@ class GeneralizedLinearModelOptions(BaseModel):
         "logit", "probit", "cauchit", "cloglog", "identity", "log", "sqrt", "inverse", "1/mu^2"
     ] = "logit"
     otherGlmModel: Literal["multinomialLogistic", "ordinalLogistic", "firthLogistic"] = "multinomialLogistic"
-    brantTest: bool = False
+    brantTest: jasp.QmlBool = False
     modelTerms: Any = Field(default_factory=list)
-    interceptTerm: bool = True
-    devianceGoodnessOfFit: bool = False
-    pearsonGoodnessOfFit: bool = False
-    coefficientEstimate: bool = True
-    coefficientCi: bool = False
-    coefficientCiLevel: float = 0.95
-    quantileResidualOutlierTable: bool = False
-    quantileResidualOutlierTableTopN: int = 3
-    standardizedResidualOutlierTable: bool = False
-    standardizedResidualOutlierTableTopN: int = 3
-    studentizedResidualOutlierTable: bool = False
-    studentizedResidualOutlierTableTopN: int = 3
-    tolerance: bool = False
-    vif: bool = False
-    marginalMeansVars: list[str] = Field(default_factory=list)
-    marginalMeansCi: bool = False
-    marginalMeansCiWidth: float = 0.95
-    marginalMeansSd: float = 1.0
-    marginalMeansComparison: bool = False
-    marginalMeansComparisonWith: float = 0.0
-    marginalMeansResponse: bool = True
-    marginalMeansContrast: bool = False
+    interceptTerm: jasp.QmlBool = True
+    devianceGoodnessOfFit: jasp.QmlBool = False
+    pearsonGoodnessOfFit: jasp.QmlBool = False
+    coefficientEstimate: jasp.QmlBool = True
+    coefficientCi: jasp.QmlBool = False
+    coefficientCiLevel: jasp.QmlCI = 0.95
+    quantileResidualOutlierTable: jasp.QmlBool = False
+    quantileResidualOutlierTableTopN: jasp.QmlInt = 3
+    standardizedResidualOutlierTable: jasp.QmlBool = False
+    standardizedResidualOutlierTableTopN: jasp.QmlInt = 3
+    studentizedResidualOutlierTable: jasp.QmlBool = False
+    studentizedResidualOutlierTableTopN: jasp.QmlInt = 3
+    tolerance: jasp.QmlBool = False
+    vif: jasp.QmlBool = False
+    marginalMeansVars: jasp.QmlVars = Field(default_factory=list)
+    marginalMeansCi: jasp.QmlBool = False
+    marginalMeansCiWidth: jasp.QmlCI = 0.95
+    marginalMeansSd: jasp.QmlFloat = 1.0
+    marginalMeansComparison: jasp.QmlBool = False
+    marginalMeansComparisonWith: jasp.QmlFloat = 0.0
+    marginalMeansResponse: jasp.QmlBool = True
+    marginalMeansContrast: jasp.QmlBool = False
     marginalMeansPAdjustment: Literal[
         "holm", "mvt", "scheffe", "tukey", "none", "bonferroni", "hommel"
     ] = "holm"
     contrasts: list[Any] = Field(default_factory=list)
-    devianceResidualVsFittedPlot: bool = False
-    devianceResidualVsPredictorPlot: bool = False
-    devianceResidualQqPlot: bool = False
-    pearsonResidualVsFittedPlot: bool = False
-    pearsonResidualVsPredictorPlot: bool = False
-    pearsonResidualQqPlot: bool = False
-    quantileResidualVsFittedPlot: bool = False
-    quantileResidualVsPredictorPlot: bool = False
-    quantileResidualQqPlot: bool = False
-    partialResidualPlot: bool = False
-    workingResponseVsLinearPredictorPlot: bool = False
-    residualsSavedToData: bool = False
-    residualsSavedToDataColumn: str = ""
+    devianceResidualVsFittedPlot: jasp.QmlBool = False
+    devianceResidualVsPredictorPlot: jasp.QmlBool = False
+    devianceResidualQqPlot: jasp.QmlBool = False
+    pearsonResidualVsFittedPlot: jasp.QmlBool = False
+    pearsonResidualVsPredictorPlot: jasp.QmlBool = False
+    pearsonResidualQqPlot: jasp.QmlBool = False
+    quantileResidualVsFittedPlot: jasp.QmlBool = False
+    quantileResidualVsPredictorPlot: jasp.QmlBool = False
+    quantileResidualQqPlot: jasp.QmlBool = False
+    partialResidualPlot: jasp.QmlBool = False
+    workingResponseVsLinearPredictorPlot: jasp.QmlBool = False
+    residualsSavedToData: jasp.QmlBool = False
+    residualsSavedToDataColumn: jasp.QmlStr = ""
     residualsSavedToDataType: Literal["raw", "standard", "student"] = "raw"
-    predictionsSavedToData: bool = False
-    predictionsSavedToDataColumn: str = ""
-    residualStatistic: bool = False
-    residualCasewiseDiagnostic: bool = False
+    predictionsSavedToData: jasp.QmlBool = False
+    predictionsSavedToDataColumn: jasp.QmlStr = ""
+    residualStatistic: jasp.QmlBool = False
+    residualCasewiseDiagnostic: jasp.QmlBool = False
     residualCasewiseDiagnosticType: Literal["outliersOutside", "cooksDistance", "allCases"] = "outliersOutside"
-    residualCasewiseDiagnosticZThreshold: float = 3.0
-    residualCasewiseDiagnosticCooksDistanceThreshold: float = 1.0
-    dfbetas: bool = False
-    dffits: bool = False
-    covarianceRatio: bool = False
-    leverage: bool = False
-    mahalanobis: bool = False
-    setSeed: bool = False
-    seed: int = 1
-    plotWidth: int = 480
-    plotHeight: int = 320
-
-    @field_validator("dependent", "weights", "offset", mode="before")
-    @classmethod
-    def _coerce_single(cls, v: Any) -> str:
-        return coerce_single_str(v)
-
-    @field_validator("covariates", "factors", "marginalMeansVars", mode="before")
-    @classmethod
-    def _coerce_list(cls, v: Any) -> list[str]:
-        return coerce_str_list(v)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_qml(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = dict(data)
-        for k in ("coefficientCiLevel", "marginalMeansCiWidth"):
-            if k in out:
-                out[k] = normalize_ci_level(out[k])
-        for k in (
-            "quantileResidualOutlierTableTopN",
-            "standardizedResidualOutlierTableTopN",
-            "studentizedResidualOutlierTableTopN",
-            "seed",
-            "plotWidth",
-            "plotHeight",
-        ):
-            if k in out:
-                fv = coerce_float(out[k])
-                if fv is not None:
-                    out[k] = int(round(fv))
-        return out
+    residualCasewiseDiagnosticZThreshold: jasp.QmlFloat = 3.0
+    residualCasewiseDiagnosticCooksDistanceThreshold: jasp.QmlFloat = 1.0
+    dfbetas: jasp.QmlBool = False
+    dffits: jasp.QmlBool = False
+    covarianceRatio: jasp.QmlBool = False
+    leverage: jasp.QmlBool = False
+    mahalanobis: jasp.QmlBool = False
+    setSeed: jasp.QmlBool = False
+    seed: jasp.QmlInt = 1
+    plotWidth: jasp.QmlInt = 480
+    plotHeight: jasp.QmlInt = 320
 
 
 _ALLOWED_LINKS: dict[str, tuple[str, ...]] = {
@@ -1457,22 +1419,10 @@ def _glm_ci_step(fit_res: dict[str, Any], ci_level: float) -> tuple[np.ndarray, 
 
 
 def _parse_contrast_coeff(val: Any) -> float | None:
-    u = unwrap_qml(val)
-    if isinstance(u, (int, float)):
-        fv = float(u)
-        return fv if math.isfinite(fv) else None
-    if isinstance(u, str):
-        s = u.strip()
-        if not s:
-            return None
-        try:
-            if "/" in s:
-                parts = s.split("/", 1)
-                return float(parts[0].strip()) / float(parts[1].strip())
-            return float(s)
-        except Exception:
-            return None
-    return None
+    try:
+        return jasp.qml.coerce_optional_formula(val)
+    except ValueError:
+        return None
 
 
 @jasp.step(cache="auto")
@@ -1663,10 +1613,10 @@ def _format_glm_emm_and_contrasts(
     for c_item in contrasts_opt:
         if not isinstance(c_item, dict):
             continue
-        is_c = unwrap_qml(c_item.get("isContrast"))
+        is_c = jasp.qml.unwrap_qml(c_item.get("isContrast"))
         if not is_c:
             continue
-        raw_vals = unwrap_qml(c_item.get("values"))
+        raw_vals = jasp.qml.unwrap_qml(c_item.get("values"))
         if not isinstance(raw_vals, list) or len(raw_vals) != k_emm:
             continue
         parsed = [_parse_contrast_coeff(v) for v in raw_vals]
@@ -1675,7 +1625,7 @@ def _format_glm_emm_and_contrasts(
         vec = np.asarray([float(pv) for pv in parsed], dtype=np.float64)
         if np.all(vec == 0.0):
             continue
-        cname = str(unwrap_qml(c_item.get("name")) or f"Contrast {len(custom_vecs) + 1}")
+        cname = str(jasp.qml.unwrap_qml(c_item.get("name")) or f"Contrast {len(custom_vecs) + 1}")
         custom_vecs.append((cname, vec))
 
     if not custom_vecs and k_emm >= 2:

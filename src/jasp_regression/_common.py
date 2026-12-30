@@ -23,90 +23,19 @@ from jasp_stats import (
     vovk_sellke_mpr,
 )
 
-# ── QML Unwrapping & Coercion Helpers ─────────────────────────────────────────
-
-
-def unwrap_qml(val: Any) -> Any:
-    """Unwrap JASP QML variable/list payloads like `{'value': ..., 'types': ...}`."""
-    if isinstance(val, dict) and "value" in val and (
-        "types" in val or "optionKey" in val
-    ):
-        return val["value"]
-    return val
-
-
-def coerce_str_list(val: Any) -> list[str]:
-    v = unwrap_qml(val)
-    if v is None:
-        return []
-    if isinstance(v, str):
-        return [v] if v else []
-    if isinstance(v, list):
-        out: list[str] = []
-        for item in v:
-            u = unwrap_qml(item)
-            if isinstance(u, str) and u:
-                out.append(u)
-        return out
-    return []
-
-
-def coerce_single_str(val: Any) -> str:
-    v = unwrap_qml(val)
-    if v is None:
-        return ""
-    if isinstance(v, list):
-        return str(unwrap_qml(v[0]) or "") if v else ""
-    return str(v)
-
-
-def coerce_pairs(val: Any) -> list[tuple[str, str]]:
-    """Coerce JASP QML `variablePairs` (`[[a, b], ...]` or wrapped) into `(v1, v2)` pairs."""
-    v = unwrap_qml(val)
-    if not isinstance(v, list):
-        return []
-    pairs: list[tuple[str, str]] = []
-    for item in v:
-        u = unwrap_qml(item)
-        if isinstance(u, (list, tuple)) and len(u) >= 2:
-            a = str(unwrap_qml(u[0]) or "")
-            b = str(unwrap_qml(u[1]) or "")
-            if a and b:
-                pairs.append((a, b))
-    return pairs
-
-
-def coerce_float(val: Any, default: float | None = None) -> Any:
-    v = unwrap_qml(val)
-    if v is None or v == "":
-        return default
-    if isinstance(v, (int, float)):
-        return float(v)
-    if isinstance(v, str):
-        try:
-            return float(v.strip())
-        except ValueError:
-            return default
-    return val
-
-
-def normalize_ci_level(val: Any) -> Any:
-    v = coerce_float(val, val)
-    if isinstance(v, (int, float)) and 1.0 < float(v) <= 100.0:
-        return float(v) / 100.0
-    return v
+# ── Domain-Specific QML Term Coercion Helpers ────────────────────────────────
 
 
 def _extract_term_components(raw: Any) -> list[str]:
-    item = unwrap_qml(raw)
+    item = jasp.qml.unwrap_qml(raw)
     if isinstance(item, dict) and "components" in item:
-        item = unwrap_qml(item["components"])
+        item = jasp.qml.unwrap_qml(item["components"])
     if isinstance(item, str):
         return [item] if item else []
     if isinstance(item, list):
         out: list[str] = []
         for x in item:
-            u = unwrap_qml(x)
+            u = jasp.qml.unwrap_qml(x)
             if isinstance(u, str) and u:
                 out.append(u)
             elif isinstance(u, list):
@@ -125,12 +54,12 @@ def parse_reg_blocks(
 ) -> list[list[list[str]]]:
     """Parse RegressionLinear / RegressionLogistic hierarchical `modelTerms` into term blocks."""
     all_vars = list(dict.fromkeys([*(c for c in covariates if c), *(f for f in factors if f)]))
-    raw = unwrap_qml(model_terms_opt)
+    raw = jasp.qml.unwrap_qml(model_terms_opt)
 
     blocks: list[list[list[str]]] = []
     if isinstance(raw, list) and len(raw) > 0:
         first = raw[0]
-        first_comps = unwrap_qml(first.get("components")) if isinstance(first, dict) else None
+        first_comps = jasp.qml.unwrap_qml(first.get("components")) if isinstance(first, dict) else None
         is_block_list = (
             isinstance(first, dict)
             and "components" in first
@@ -143,7 +72,7 @@ def parse_reg_blocks(
             for blk in raw:
                 if not isinstance(blk, dict):
                     continue
-                raw_terms = unwrap_qml(blk.get("components")) or []
+                raw_terms = jasp.qml.unwrap_qml(blk.get("components")) or []
                 parsed: list[list[str]] = []
                 if isinstance(raw_terms, list):
                     for t in raw_terms:
@@ -195,7 +124,7 @@ def parse_flat_terms(
 ) -> tuple[list[list[str]], list[bool]]:
     """Parse GLM / Bayesian Regression flat `modelTerms` into `(terms, nuisance_flags)`."""
     all_vars = list(dict.fromkeys([*(c for c in covariates if c), *(f for f in factors if f)]))
-    raw = unwrap_qml(model_terms_opt)
+    raw = jasp.qml.unwrap_qml(model_terms_opt)
     if not isinstance(raw, list) or len(raw) == 0:
         return ([[v] for v in all_vars], [False] * len(all_vars))
 
@@ -299,7 +228,11 @@ def factor_levels_and_codes(series: pl.Series) -> tuple[list[str], np.ndarray]:
 def format_term_display(term_vars: Sequence[str], disp_map: dict[str, str], sep: str = " * ") -> str:
     if len(term_vars) == 2 and term_vars[0] == term_vars[1]:
         return f"{disp_map.get(term_vars[0], jg.decode_label(term_vars[0]))}\u00b2"
-    return sep.join(disp_map.get(v, jg.decode_label(v)) for v in term_vars)
+    return jasp.format_term_display(
+        term_vars,
+        lambda v: disp_map.get(v, jg.decode_label(v)),
+        sep=sep,
+    )
 
 
 @dataclass

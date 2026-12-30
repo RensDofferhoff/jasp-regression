@@ -8,7 +8,7 @@ from typing import Any, Literal, Sequence
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import Field
 from scipy import special, stats
 
 import jasp
@@ -19,14 +19,10 @@ from ._common import (
     bca_bootstrap_ci,
     build_design_matrix,
     classification_metrics,
-    coerce_float,
-    coerce_single_str,
-    coerce_str_list,
     extract_df_with_row_ids,
     factor_levels_and_codes,
     format_level_value,
     model_subscript_label,
-    normalize_ci_level,
     parse_reg_blocks,
     plot_factor_residuals,
     plot_logistic_prob,
@@ -41,96 +37,70 @@ from ._common import (
 )
 
 
-class RegressionLogisticOptions(BaseModel):
-    dependent: str = jasp.Var()
+class RegressionLogisticOptions(jasp.OptionsModel):
+    dependent: jasp.QmlVar = jasp.Var()
     method: Literal["enter", "backward", "forward", "stepwise"] = "enter"
-    covariates: list[str] = jasp.Vars(min_numeric_levels=2)
-    factors: list[str] = jasp.Vars(min_levels=2)
-    weights: str = jasp.Var()
+    covariates: jasp.QmlVars = jasp.Vars(min_numeric_levels=2)
+    factors: jasp.QmlVars = jasp.Vars(min_levels=2)
+    weights: jasp.QmlVar = jasp.Var()
     modelTerms: Any = Field(default_factory=list)
-    nested: bool = True
-    interceptTerm: bool = True
-    quadraticTerms: bool = False
-    descriptives: bool = False
-    confusionMatrix: bool = False
-    coefficientEstimate: bool = True
-    coefficientBootstrap: bool = False
-    coefficientBootstrapSamples: int = 5000
-    coefficientStandardized: bool = False
-    oddsRatio: bool = False
-    coefficientCi: bool = False
-    coefficientCiLevel: float = 0.95
-    coefficientCiAsOddsRatio: bool = True
-    robustSe: bool = False
-    vovkSellke: bool = False
-    multicollinearity: bool = False
-    accuracy: bool = False
-    auc: bool = False
-    sensitivity: bool = False
-    specificity: bool = False
-    precision: bool = False
-    fMeasure: bool = False
-    brierScore: bool = False
-    hMeasure: bool = False
-    conditionalEstimatePlot: bool = False
-    conditionalEstimatePlotCi: float = 0.95
-    conditionalEstimatePlotPoints: bool = False
-    residualVsFittedPlot: bool = False
-    residualVsPredictorPlot: bool = False
-    squaredPearsonResidualVsFittedPlot: bool = False
-    independentVsPredictedPlot: bool = False
-    independentVsPredictedPlotIncludeInteractions: bool = False
-    independentVsPredictedPlotUseLogit: bool = False
+    nested: jasp.QmlBool = True
+    interceptTerm: jasp.QmlBool = True
+    quadraticTerms: jasp.QmlBool = False
+    descriptives: jasp.QmlBool = False
+    confusionMatrix: jasp.QmlBool = False
+    coefficientEstimate: jasp.QmlBool = True
+    coefficientBootstrap: jasp.QmlBool = False
+    coefficientBootstrapSamples: jasp.QmlInt = 5000
+    coefficientStandardized: jasp.QmlBool = False
+    oddsRatio: jasp.QmlBool = False
+    coefficientCi: jasp.QmlBool = False
+    coefficientCiLevel: jasp.QmlCI = 0.95
+    coefficientCiAsOddsRatio: jasp.QmlBool = True
+    robustSe: jasp.QmlBool = False
+    vovkSellke: jasp.QmlBool = False
+    multicollinearity: jasp.QmlBool = False
+    accuracy: jasp.QmlBool = False
+    auc: jasp.QmlBool = False
+    sensitivity: jasp.QmlBool = False
+    specificity: jasp.QmlBool = False
+    precision: jasp.QmlBool = False
+    fMeasure: jasp.QmlBool = False
+    brierScore: jasp.QmlBool = False
+    hMeasure: jasp.QmlBool = False
+    conditionalEstimatePlot: jasp.QmlBool = False
+    conditionalEstimatePlotCi: jasp.QmlCI = 0.95
+    conditionalEstimatePlotPoints: jasp.QmlBool = False
+    residualVsFittedPlot: jasp.QmlBool = False
+    residualVsPredictorPlot: jasp.QmlBool = False
+    squaredPearsonResidualVsFittedPlot: jasp.QmlBool = False
+    independentVsPredictedPlot: jasp.QmlBool = False
+    independentVsPredictedPlotIncludeInteractions: jasp.QmlBool = False
+    independentVsPredictedPlotUseLogit: jasp.QmlBool = False
     residualType: Literal["deviance", "pearson"] = "deviance"
-    rocPlot: bool = False
-    rocPlotCutoffStep: float = 0.2
-    rocPlotCutoffLabel: bool = False
-    precisionRecallPlot: bool = False
-    precisionRecallPlotCutoffStep: float = 0.2
-    precisionRecallPlotCutoffLabel: bool = False
-    residualsSavedToData: bool = False
-    residualsSavedToDataColumn: str = ""
+    rocPlot: jasp.QmlBool = False
+    rocPlotCutoffStep: jasp.QmlFloat = 0.2
+    rocPlotCutoffLabel: jasp.QmlBool = False
+    precisionRecallPlot: jasp.QmlBool = False
+    precisionRecallPlotCutoffStep: jasp.QmlFloat = 0.2
+    precisionRecallPlotCutoffLabel: jasp.QmlBool = False
+    residualsSavedToData: jasp.QmlBool = False
+    residualsSavedToDataColumn: jasp.QmlStr = ""
     residualsSavedToDataType: Literal["raw", "standard", "student"] = "raw"
-    predictionsSavedToData: bool = False
-    predictionsSavedToDataColumn: str = ""
-    residualStatistic: bool = False
-    residualCasewiseDiagnostic: bool = False
+    predictionsSavedToData: jasp.QmlBool = False
+    predictionsSavedToDataColumn: jasp.QmlStr = ""
+    residualStatistic: jasp.QmlBool = False
+    residualCasewiseDiagnostic: jasp.QmlBool = False
     residualCasewiseDiagnosticType: Literal["outliersOutside", "cooksDistance", "allCases"] = "outliersOutside"
-    residualCasewiseDiagnosticZThreshold: float = 3.0
-    residualCasewiseDiagnosticCooksDistanceThreshold: float = 1.0
-    dfbetas: bool = False
-    dffits: bool = False
-    covarianceRatio: bool = False
-    leverage: bool = False
-    mahalanobis: bool = False
-    plotWidth: int = 480
-    plotHeight: int = 320
-
-    @field_validator("dependent", "weights", mode="before")
-    @classmethod
-    def _coerce_single(cls, v: Any) -> str:
-        return coerce_single_str(v)
-
-    @field_validator("covariates", "factors", mode="before")
-    @classmethod
-    def _coerce_list(cls, v: Any) -> list[str]:
-        return coerce_str_list(v)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_qml(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = dict(data)
-        for k in ("coefficientCiLevel", "conditionalEstimatePlotCi"):
-            if k in out:
-                out[k] = normalize_ci_level(out[k])
-        for k in ("coefficientBootstrapSamples", "plotWidth", "plotHeight"):
-            if k in out:
-                fv = coerce_float(out[k])
-                if fv is not None:
-                    out[k] = int(round(fv))
-        return out
+    residualCasewiseDiagnosticZThreshold: jasp.QmlFloat = 3.0
+    residualCasewiseDiagnosticCooksDistanceThreshold: jasp.QmlFloat = 1.0
+    dfbetas: jasp.QmlBool = False
+    dffits: jasp.QmlBool = False
+    covarianceRatio: jasp.QmlBool = False
+    leverage: jasp.QmlBool = False
+    mahalanobis: jasp.QmlBool = False
+    plotWidth: jasp.QmlInt = 480
+    plotHeight: jasp.QmlInt = 320
 
 
 def _binom_deviance(y: np.ndarray, mu: np.ndarray, w: np.ndarray) -> float:

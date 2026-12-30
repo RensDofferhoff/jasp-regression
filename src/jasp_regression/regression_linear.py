@@ -10,7 +10,7 @@ from typing import Any, Literal, Sequence
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import Field, field_validator
 from scipy import optimize, stats
 
 import jasp
@@ -21,9 +21,6 @@ from ._common import (
     bca_bootstrap_ci,
     bca_bootstrap_pval,
     build_design_matrix,
-    coerce_float,
-    coerce_single_str,
-    coerce_str_list,
     collinearity_diagnostics,
     durbin_watson_stats,
     extract_df_with_row_ids,
@@ -32,7 +29,6 @@ from ._common import (
     format_level_value,
     format_term_display,
     model_subscript_label,
-    normalize_ci_level,
     parse_reg_blocks,
     plot_multi_interval,
     plot_optimizer_curve,
@@ -46,145 +42,107 @@ from ._common import (
 )
 
 
-class RegressionLinearOptions(BaseModel):
-    dependent: str = jasp.Var()
+class RegressionLinearOptions(jasp.OptionsModel):
+    dependent: jasp.QmlVar = jasp.Var()
     method: Literal["enter", "backward", "forward", "stepwise"] = "enter"
-    covariates: list[str] = jasp.Vars(min_numeric_levels=2)
-    factors: list[str] = jasp.Vars(min_levels=2)
-    weights: str = jasp.Var()
+    covariates: jasp.QmlVars = jasp.Vars(min_numeric_levels=2)
+    factors: jasp.QmlVars = jasp.Vars(min_levels=2)
+    weights: jasp.QmlVar = jasp.Var()
     modelTerms: Any = Field(default_factory=list)
-    nested: bool = True
-    interceptTerm: bool = True
-    quadraticTerms: bool = False
-    rSquaredChange: bool = False
-    fChange: bool = False
-    modelAICBIC: bool = False
-    residualDurbinWatson: bool = False
-    coefficientEstimate: bool = True
-    coefficientBootstrap: bool = False
-    coefficientBootstrapSamples: int = 5000
-    coefficientCi: bool = False
-    coefficientCiLevel: float = 0.95
-    collinearityStatistic: bool = False
-    vovkSellke: bool = False
-    modelFit: bool = False
-    descriptives: bool = False
-    partAndPartialCorrelation: bool = False
-    covarianceMatrix: bool = False
-    collinearityDiagnostic: bool = False
-    equationTable: bool = False
+    nested: jasp.QmlBool = True
+    interceptTerm: jasp.QmlBool = True
+    quadraticTerms: jasp.QmlBool = False
+    rSquaredChange: jasp.QmlBool = False
+    fChange: jasp.QmlBool = False
+    modelAICBIC: jasp.QmlBool = False
+    residualDurbinWatson: jasp.QmlBool = False
+    coefficientEstimate: jasp.QmlBool = True
+    coefficientBootstrap: jasp.QmlBool = False
+    coefficientBootstrapSamples: jasp.QmlInt = 5000
+    coefficientCi: jasp.QmlBool = False
+    coefficientCiLevel: jasp.QmlCI = 0.95
+    collinearityStatistic: jasp.QmlBool = False
+    vovkSellke: jasp.QmlBool = False
+    modelFit: jasp.QmlBool = False
+    descriptives: jasp.QmlBool = False
+    partAndPartialCorrelation: jasp.QmlBool = False
+    covarianceMatrix: jasp.QmlBool = False
+    collinearityDiagnostic: jasp.QmlBool = False
+    equationTable: jasp.QmlBool = False
     steppingMethodCriteriaType: Literal["pValue", "fValue"] = "pValue"
-    steppingMethodCriteriaPEntry: float = 0.05
-    steppingMethodCriteriaPRemoval: float = 0.10
-    steppingMethodCriteriaFEntry: float = 3.84
-    steppingMethodCriteriaFRemoval: float = 2.71
+    steppingMethodCriteriaPEntry: jasp.QmlFloat = 0.05
+    steppingMethodCriteriaPRemoval: jasp.QmlFloat = 0.10
+    steppingMethodCriteriaFEntry: jasp.QmlFloat = 3.84
+    steppingMethodCriteriaFRemoval: jasp.QmlFloat = 2.71
     naAction: Literal["listwise", "pairwise"] = "listwise"
-    residualVsDependentPlot: bool = False
-    residualVsCovariatePlot: bool = False
-    residualVsFittedPlot: bool = False
-    residualHistogramPlot: bool = False
-    residualHistogramStandardizedPlot: bool = False
-    residualQqPlot: bool = False
-    qqPlotCi: bool = False
-    qqPlotCiLevel: float = 0.95
-    partialResidualPlot: bool = False
-    partialResidualPlotCi: bool = False
-    partialResidualPlotCiLevel: float = 0.95
-    partialResidualPlotPredictionInterval: bool = False
-    partialResidualPlotPredictionIntervalLevel: float = 0.95
-    marginalPlot: bool = False
-    marginalPlotCi: bool = False
-    marginalPlotCiLevel: float = 0.95
-    marginalPlotPredictionInterval: bool = False
-    marginalPlotPredictionIntervalLevel: float = 0.95
-    descriptivePlotHorizontalAxis: str = ""
-    descriptivePlotSeparateLines: str = ""
-    descriptivePlotSeparatePlot: str = ""
+    residualVsDependentPlot: jasp.QmlBool = False
+    residualVsCovariatePlot: jasp.QmlBool = False
+    residualVsFittedPlot: jasp.QmlBool = False
+    residualHistogramPlot: jasp.QmlBool = False
+    residualHistogramStandardizedPlot: jasp.QmlBool = False
+    residualQqPlot: jasp.QmlBool = False
+    qqPlotCi: jasp.QmlBool = False
+    qqPlotCiLevel: jasp.QmlCI = 0.95
+    partialResidualPlot: jasp.QmlBool = False
+    partialResidualPlotCi: jasp.QmlBool = False
+    partialResidualPlotCiLevel: jasp.QmlCI = 0.95
+    partialResidualPlotPredictionInterval: jasp.QmlBool = False
+    partialResidualPlotPredictionIntervalLevel: jasp.QmlCI = 0.95
+    marginalPlot: jasp.QmlBool = False
+    marginalPlotCi: jasp.QmlBool = False
+    marginalPlotCiLevel: jasp.QmlCI = 0.95
+    marginalPlotPredictionInterval: jasp.QmlBool = False
+    marginalPlotPredictionIntervalLevel: jasp.QmlCI = 0.95
+    descriptivePlotHorizontalAxis: jasp.QmlStr = ""
+    descriptivePlotSeparateLines: jasp.QmlStr = ""
+    descriptivePlotSeparatePlot: jasp.QmlStr = ""
     descriptivePlotScaleGroupingMethod: Literal["sd", "percentile"] = "sd"
-    descriptivePlotScaleGroups: int = 3
+    descriptivePlotScaleGroups: jasp.QmlInt = 3
     descriptivePlotScaleGroupLabels: list[Any] = Field(default_factory=list)
     label: Any = None  # QML rowComponent sub-control inside descriptivePlotScaleGroupLabels
-    descriptivePlotDataPoints: bool = True
-    descriptivePlotErrorBar: bool = True
-    descriptivePlotCiLevel: float = 0.95
-    optimizationSolutionTable: bool = False
-    optimizationPlot: bool = False
-    optimizationPlotCustomParameters: bool = False
+    descriptivePlotDataPoints: jasp.QmlBool = True
+    descriptivePlotErrorBar: jasp.QmlBool = True
+    descriptivePlotCiLevel: jasp.QmlCI = 0.95
+    optimizationSolutionTable: jasp.QmlBool = False
+    optimizationPlot: jasp.QmlBool = False
+    optimizationPlotCustomParameters: jasp.QmlBool = False
     optimizationPlotCustomParameterValues: list[Any] = Field(default_factory=list)
     value: Any = None  # QML rowComponent sub-control inside optimizationPlotCustomParameterValues
-    responseOptimizerManualBounds: bool = False
-    responseOptimizerLowerBound: float = 0.0
-    responseOptimizerUpperBound: float = 1.0
-    responseOptimizerManualTarget: bool = False
-    responseOptimizerTarget: float = 0.5
+    responseOptimizerManualBounds: jasp.QmlBool = False
+    responseOptimizerLowerBound: jasp.QmlFloat = 0.0
+    responseOptimizerUpperBound: jasp.QmlFloat = 1.0
+    responseOptimizerManualTarget: jasp.QmlBool = False
+    responseOptimizerTarget: jasp.QmlFloat = 0.5
     responseOptimizerGoal: Literal["maximize", "minimize", "target"] = "maximize"
-    responseOptimizerWeight: float = 1.0
-    residualsSavedToData: bool = False
-    residualsSavedToDataColumn: str = ""
+    responseOptimizerWeight: jasp.QmlFloat = 1.0
+    residualsSavedToData: jasp.QmlBool = False
+    residualsSavedToDataColumn: jasp.QmlStr = ""
     residualsSavedToDataType: Literal["raw", "standard", "student"] = "raw"
-    predictionsSavedToData: bool = False
-    predictionsSavedToDataColumn: str = ""
-    residualStatistic: bool = False
-    residualCasewiseDiagnostic: bool = False
+    predictionsSavedToData: jasp.QmlBool = False
+    predictionsSavedToDataColumn: jasp.QmlStr = ""
+    residualStatistic: jasp.QmlBool = False
+    residualCasewiseDiagnostic: jasp.QmlBool = False
     residualCasewiseDiagnosticType: Literal["outliersOutside", "cooksDistance", "allCases"] = "outliersOutside"
-    residualCasewiseDiagnosticZThreshold: float = 3.0
-    residualCasewiseDiagnosticCooksDistanceThreshold: float = 1.0
-    dfbetas: bool = False
-    dffits: bool = False
-    covarianceRatio: bool = False
-    leverage: bool = False
-    mahalanobis: bool = False
-    plotWidth: int = 480
-    plotHeight: int = 320
+    residualCasewiseDiagnosticZThreshold: jasp.QmlFloat = 3.0
+    residualCasewiseDiagnosticCooksDistanceThreshold: jasp.QmlFloat = 1.0
+    dfbetas: jasp.QmlBool = False
+    dffits: jasp.QmlBool = False
+    covarianceRatio: jasp.QmlBool = False
+    leverage: jasp.QmlBool = False
+    mahalanobis: jasp.QmlBool = False
+    plotWidth: jasp.QmlInt = 480
+    plotHeight: jasp.QmlInt = 320
 
     @field_validator(
-        "dependent",
-        "weights",
-        "descriptivePlotHorizontalAxis",
-        "descriptivePlotSeparateLines",
-        "descriptivePlotSeparatePlot",
+        "optimizationPlotCustomParameterValues",
+        "descriptivePlotScaleGroupLabels",
         mode="before",
     )
     @classmethod
-    def _coerce_single(cls, v: Any) -> str:
-        return coerce_single_str(v)
-
-    @field_validator("covariates", "factors", mode="before")
-    @classmethod
-    def _coerce_list(cls, v: Any) -> list[str]:
-        return coerce_str_list(v)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_qml(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = dict(data)
-        for k in (
-            "coefficientCiLevel",
-            "qqPlotCiLevel",
-            "partialResidualPlotCiLevel",
-            "partialResidualPlotPredictionIntervalLevel",
-            "marginalPlotCiLevel",
-            "marginalPlotPredictionIntervalLevel",
-            "descriptivePlotCiLevel",
-        ):
-            if k in out:
-                out[k] = normalize_ci_level(out[k])
-        for k in ("coefficientBootstrapSamples", "descriptivePlotScaleGroups", "plotWidth", "plotHeight"):
-            if k in out:
-                fv = coerce_float(out[k])
-                if fv is not None:
-                    out[k] = int(round(fv))
-        for qml_list_key in (
-            "optimizationPlotCustomParameterValues",
-            "descriptivePlotScaleGroupLabels",
-            "modelTerms",
-        ):
-            if qml_list_key in out and isinstance(out[qml_list_key], dict):
-                val = out[qml_list_key].get("value", [])
-                out[qml_list_key] = val if isinstance(val, list) else ([val] if val else [])
-        return out
+    def _v_any_list(cls, v: Any) -> list[Any]:
+        if v is None or v == "":
+            return []
+        return list(v) if isinstance(v, (list, tuple)) else [v]
 
 
 def _fit_ols_core(
@@ -1626,7 +1584,7 @@ def RegressionLinear(data: jasp.Dataset, opts: RegressionLinearOptions) -> jasp.
                             vn = var_raw[0] if isinstance(var_raw, list) and var_raw else (var_raw if isinstance(var_raw, str) else "")
                             vv = str(entry.get("value", "") or "").strip()
                             if vn in pred_covs and vv:
-                                fv = coerce_float(vv)
+                                fv = jasp.qml.coerce_optional_float(vv)
                                 if fv is not None:
                                     idx_c = pred_covs.index(vn)
                                     plot_x[idx_c] = min(max(fv, lb[idx_c]), ub[idx_c])

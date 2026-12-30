@@ -7,22 +7,19 @@ from typing import Any, Literal
 
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import field_validator
 from scipy import stats
 
 import jasp
 import jasp_graphs as jg
 
 from ._common import (
-    coerce_float,
-    coerce_str_list,
     correlation_ci,
     correlation_matrix_grid,
     energy_normality_test,
     extract_df_with_row_ids,
     mardia_test,
     multivariate_shapiro,
-    normalize_ci_level,
     royston_test,
     safe_corrcoef_matrix,
     safe_corrcoef_pair,
@@ -36,70 +33,50 @@ from ._common import (
 )
 
 
-class CorrelationOptions(BaseModel):
-    variables: list[str] = jasp.Vars(min_numeric_levels=2)
-    partialOutVariables: list[str] = jasp.Vars(min_numeric_levels=2)
-    pearson: bool = True
-    spearman: bool = False
-    kendallsTauB: bool = False
-    pairwiseDisplay: bool = True
-    significanceReport: bool = True
-    significanceFlagged: bool = False
-    ci: bool = False
-    ciLevel: float = 0.95
-    ciBootstrap: bool = False
-    ciBootstrapSamples: int = 1000
-    vovkSellke: bool = False
-    effectSize: bool = False
-    sampleSize: bool = False
-    covariance: bool = False
+class CorrelationOptions(jasp.OptionsModel):
+    variables: jasp.QmlVars = jasp.Vars(min_numeric_levels=2)
+    partialOutVariables: jasp.QmlVars = jasp.Vars(min_numeric_levels=2)
+    pearson: jasp.QmlBool = True
+    spearman: jasp.QmlBool = False
+    kendallsTauB: jasp.QmlBool = False
+    pairwiseDisplay: jasp.QmlBool = True
+    significanceReport: jasp.QmlBool = True
+    significanceFlagged: jasp.QmlBool = False
+    ci: jasp.QmlBool = False
+    ciLevel: jasp.QmlCI = 0.95
+    ciBootstrap: jasp.QmlBool = False
+    ciBootstrapSamples: jasp.QmlInt = 1000
+    vovkSellke: jasp.QmlBool = False
+    effectSize: jasp.QmlBool = False
+    sampleSize: jasp.QmlBool = False
+    covariance: jasp.QmlBool = False
     alternative: Literal["twoSided", "greater", "less"] = "twoSided"
-    scatterPlot: bool = False
-    scatterPlotDensity: bool = False
-    scatterPlotStatistic: bool = False
-    scatterPlotCi: bool = False
-    scatterPlotCiLevel: float = 0.95
-    scatterPlotPredictionInterval: bool = False
-    scatterPlotPredictionIntervalLevel: float = 0.95
-    heatmapPlot: bool = False
-    assumptionCheckMultivariateShapiro: bool = False
-    assumptionCheckMultivariateRoyston: bool = False
-    assumptionCheckMultivariateMardia: bool = False
-    assumptionCheckMultivariateEnergy: bool = False
-    assumptionCheckPairwiseShapiro: bool = False
-    assumptionCheckPairwiseRoyston: bool = False
-    assumptionCheckPairwiseMardia: bool = False
-    assumptionCheckPairwiseEnergy: bool = False
-    meansAndSd: bool = False
-    crossProducts: bool = False
+    scatterPlot: jasp.QmlBool = False
+    scatterPlotDensity: jasp.QmlBool = False
+    scatterPlotStatistic: jasp.QmlBool = False
+    scatterPlotCi: jasp.QmlBool = False
+    scatterPlotCiLevel: jasp.QmlCI = 0.95
+    scatterPlotPredictionInterval: jasp.QmlBool = False
+    scatterPlotPredictionIntervalLevel: jasp.QmlCI = 0.95
+    heatmapPlot: jasp.QmlBool = False
+    assumptionCheckMultivariateShapiro: jasp.QmlBool = False
+    assumptionCheckMultivariateRoyston: jasp.QmlBool = False
+    assumptionCheckMultivariateMardia: jasp.QmlBool = False
+    assumptionCheckMultivariateEnergy: jasp.QmlBool = False
+    assumptionCheckPairwiseShapiro: jasp.QmlBool = False
+    assumptionCheckPairwiseRoyston: jasp.QmlBool = False
+    assumptionCheckPairwiseMardia: jasp.QmlBool = False
+    assumptionCheckPairwiseEnergy: jasp.QmlBool = False
+    meansAndSd: jasp.QmlBool = False
+    crossProducts: jasp.QmlBool = False
     naAction: Literal["pairwise", "listwise"] = "pairwise"
-    plotWidth: int = 480
-    plotHeight: int = 320
+    plotWidth: jasp.QmlInt = 480
+    plotHeight: jasp.QmlInt = 320
 
-    @field_validator("variables", "partialOutVariables", mode="before")
+    @field_validator("ciBootstrapSamples", mode="after")
     @classmethod
-    def _coerce_vars(cls, v: Any) -> list[str]:
-        return coerce_str_list(v)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_qml(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = dict(data)
-        for k in ("ciLevel", "scatterPlotCiLevel", "scatterPlotPredictionIntervalLevel"):
-            if k in out:
-                out[k] = normalize_ci_level(out[k])
-        if "ciBootstrapSamples" in out:
-            fv = coerce_float(out["ciBootstrapSamples"])
-            if fv is not None:
-                out["ciBootstrapSamples"] = max(100, int(round(fv)))
-        for k in ("plotWidth", "plotHeight"):
-            if k in out:
-                fv = coerce_float(out[k])
-                if fv is not None:
-                    out[k] = int(round(fv))
-        return out
+    def _clamp_boot_samples(cls, v: int) -> int:
+        return max(100, v)
 
 
 def _residualize_pair(x: np.ndarray, y: np.ndarray, Z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
