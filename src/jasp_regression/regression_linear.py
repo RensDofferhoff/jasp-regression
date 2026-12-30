@@ -15,6 +15,7 @@ from scipy import optimize, stats
 
 import jasp
 import jasp_graphs as jg
+from jasp_stats import qr_independent_cols
 
 from ._common import (
     DesignMatrix,
@@ -186,13 +187,8 @@ def _fit_ols_core(
         col_scales = np.where((col_scales > 0.0) & np.isfinite(col_scales), col_scales, 1.0)
         Xw_s = Xw / col_scales[None, :]
 
-        _, s_vals, _ = np.linalg.svd(Xw_s, full_matrices=False)
-        # Check collinearity column-by-column via QR on column-normalized Xw_s
-        _, R_full = np.linalg.qr(Xw_s, mode="reduced")
-        diag_r = np.abs(np.diag(R_full))
-        r_tol = 1e-7 * (diag_r[0] if len(diag_r) > 0 and diag_r[0] > 0 else 1.0)
-        keep_idx = [j for j in range(p) if diag_r[j] > r_tol]
-        if not keep_idx and p > 0 and s_vals[0] > 0:
+        keep_idx = qr_independent_cols(Xw_s, tol=1e-7)
+        if not keep_idx and p > 0 and float(np.max(np.abs(Xw_s))) > 0.0:
             keep_idx = [0]
         rank = len(keep_idx)
 

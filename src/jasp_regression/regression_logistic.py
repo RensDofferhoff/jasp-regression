@@ -13,6 +13,7 @@ from scipy import special, stats
 
 import jasp
 import jasp_graphs as jg
+from jasp_stats.glm import fit_glm_irls, unit_deviance
 
 from ._common import (
     DesignMatrix,
@@ -104,10 +105,7 @@ class RegressionLogisticOptions(jasp.OptionsModel):
 
 
 def _binom_deviance(y: np.ndarray, mu: np.ndarray, w: np.ndarray) -> float:
-    mu_c = np.clip(mu, 1e-15, 1.0 - 1e-15)
-    t1 = np.where(y > 0.0, y * np.log(np.maximum(y, 1e-15) / mu_c), 0.0)
-    t0 = np.where(y < 1.0, (1.0 - y) * np.log(np.maximum(1.0 - y, 1e-15) / (1.0 - mu_c)), 0.0)
-    return float(2.0 * np.sum(w * (t1 + t0)))
+    return float(np.sum(unit_deviance("binomial", y, mu, w)))
 
 
 def fit_logistic_irls(
@@ -119,21 +117,23 @@ def fit_logistic_irls(
     max_iter: int = 50,
     tol: float = 1e-10,
 ) -> dict[str, Any]:
-    """Damped IRLS binary logistic regression matching R `stats::glm(..., binomial())`."""
+    """Damped IRLS binary logistic regression delegating to `jasp_stats.glm.fit_glm_irls`."""
     n, p = X.shape
     w_vec = np.ones(n, dtype=np.float64) if w is None else np.asarray(w, dtype=np.float64)
     y = y01.astype(np.float64)
 
-    if has_intercept:
-        p_bar = float(np.clip(np.sum(w_vec * y) / np.sum(w_vec), 1e-12, 1.0 - 1e-12))
-        d0 = _binom_deviance(y, np.full(n, p_bar), w_vec)
-    else:
-        d0 = _binom_deviance(y, np.full(n, 0.5), w_vec)
-
     if p == 0:
-        mu = np.full(n, 0.5, dtype=np.float64)
-        eta = np.zeros(n, dtype=np.float64)
-        d1 = _binom_deviance(y, mu, w_vec)
+        res0 = fit_glm_irls(
+            X,
+            y,
+            family="binomial",
+            link="logit",
+            weights=w_vec,
+            max_iter=max_iter,
+            tol=tol,
+            has_intercept=has_intercept,
+            check_cancelled=jasp.check_cancelled,
+        )
         return {
             "beta": np.empty(0),
             "se": np.empty(0),
@@ -143,87 +143,37 @@ def fit_logistic_irls(
             "vcov": np.empty((0, 0)),
             "keep_idx": [],
             "rank": 0,
-            "fitted": mu,
-            "linear_pred": eta,
-            "deviance": d1,
-            "null_deviance": d0,
-            "AIC": d1,
-            "BIC": d1,
-            "df_resid": n,
-            "df_null": n - 1 if has_intercept else n,
+            "fitted": res0.fitted,
+            "linear_pred": res0.eta,
+            "deviance": float(res0.deviance),
+            "null_deviance": float(res0.null_deviance),
+            "AIC": float(res0.aic),
+            "BIC": float(res0.bic),
+            "df_resid": int(res0.df_resid),
+            "df_null": int(res0.df_null),
             "hat": np.zeros(n),
         }
 
-    # Column-scale X before QR rank detection & IRLS so extreme scales (1e-200..1e200) never fail
+    # Column-scale X to O(1) so returned covariance stays finite across extreme scales (1e-200..1e200)
     col_scales = np.max(np.abs(X), axis=0)
     col_scales = np.where((col_scales > 0.0) & np.isfinite(col_scales), col_scales, 1.0)
     Xs = X / col_scales[None, :]
 
-    _, R_chk = np.linalg.qr(Xs * np.sqrt(w_vec)[:, None], mode="reduced")
-    diag_r = np.abs(np.diag(R_chk))
-    r_tol = 1e-7 * (diag_r[0] if diag_r[0] > 0.0 else 1.0)
-    keep_idx = [j for j in range(p) if diag_r[j] > r_tol]
-    if not keep_idx:
-        keep_idx = [0]
-    rank = len(keep_idx)
-    cs_act = col_scales[keep_idx]
-    Xa = Xs[:, keep_idx]
-
-    # Initialization matching R binomial()$initialize
-    mu = (w_vec * y + 0.5) / (w_vec + 1.0)
-    eta = np.log(mu / (1.0 - mu))
-    beta_a = np.zeros(rank, dtype=np.float64)
-    dev_old = math.inf
-
-    for _it in range(max_iter):
-        v_mu = np.maximum(mu * (1.0 - mu), 1e-12)
-        wt = w_vec * v_mu
-        z_resp = eta + (y - mu) / v_mu
-        sq_wt = np.sqrt(wt)
-        try:
-            beta_new, *_ = np.linalg.lstsq(Xa * sq_wt[:, None], z_resp * sq_wt, rcond=None)
-        except np.linalg.LinAlgError:
-            break
-
-        step_dir = beta_new - beta_a
-        scale = 1.0
-        accepted = False
-        rel = math.inf
-        for _halve in range(15):
-            cand = beta_a + scale * step_dir
-            eta_c = np.clip(Xa @ cand, -30.0, 30.0)
-            mu_c = special.expit(eta_c)
-            dev_c = _binom_deviance(y, mu_c, w_vec)
-            if math.isfinite(dev_c) and (_it == 0 or dev_c <= dev_old + 1e-7 or np.max(np.abs(scale * step_dir)) < tol):
-                beta_a = cand
-                eta = eta_c
-                mu = mu_c
-                rel = abs(dev_c - dev_old) / (0.1 + abs(dev_c)) if math.isfinite(dev_old) else 1.0
-                dev_old = dev_c
-                accepted = True
-                break
-            scale *= 0.5
-        if not accepted:
-            break
-        if scale == 1.0 and rel < tol and np.max(np.abs(step_dir)) < 1e-7:
-            break
-
-    eta = Xa @ beta_a
-    mu = np.clip(special.expit(np.clip(eta, -35.0, 35.0)), 1e-15, 1.0 - 1e-15)
-    dev_final = _binom_deviance(y, mu, w_vec)
-
-    v_mu = np.maximum(mu * (1.0 - mu), 1e-12)
-    wt = w_vec * v_mu
-    sq_wt = np.sqrt(wt)
-    Q, R = np.linalg.qr(Xa * sq_wt[:, None], mode="reduced")
-    R_inv = np.linalg.inv(R)
-    vcov_a_s = R_inv @ R_inv.T
-    hat = np.sum(Q ** 2, axis=1)
-
-    # HC0 sandwich robust covariance (computed in O(1) scaled coordinates)
-    u = (y - mu) * w_vec
-    meat_s = (Xa * u[:, None]).T @ (Xa * u[:, None])
-    vcov_rob_a_s = vcov_a_s @ meat_s @ vcov_a_s
+    res = fit_glm_irls(
+        Xs,
+        y,
+        family="binomial",
+        link="logit",
+        weights=w_vec,
+        max_iter=max_iter,
+        tol=tol,
+        has_intercept=has_intercept,
+        check_cancelled=jasp.check_cancelled,
+    )
+    keep_idx = list(res.keep_idx or [])
+    rank = int(res.rank)
+    mu = np.clip(res.fitted, 1e-15, 1.0 - 1e-15)
+    eta = res.eta
 
     beta = np.full(p, float("nan"), dtype=np.float64)
     se = np.full(p, float("nan"), dtype=np.float64)
@@ -232,24 +182,39 @@ def fit_logistic_irls(
     pvals = np.full(p, float("nan"), dtype=np.float64)
     vcov = np.full((p, p), float("nan"), dtype=np.float64)
     vcov_s = np.full((p, p), float("nan"), dtype=np.float64)
+    hat = np.zeros(n, dtype=np.float64)
 
-    se_a_s = np.sqrt(np.maximum(np.diag(vcov_a_s), 0.0))
-    se_ra_s = np.sqrt(np.maximum(np.diag(vcov_rob_a_s), 0.0))
-    with np.errstate(divide="ignore", invalid="ignore"):
-        z_a = beta_a / np.where(se_a_s > 0.0, se_a_s, float("nan"))
-    p_a = 2.0 * stats.norm.sf(np.abs(z_a))
+    if rank > 0:
+        cs_act = col_scales[keep_idx]
+        Xa = Xs[:, keep_idx]
+        beta_a = res.coef[keep_idx]
+        vcov_a_s = res.cov[np.ix_(keep_idx, keep_idx)]
+        se_a_s = res.se[keep_idx]
 
-    beta[keep_idx] = beta_a / cs_act
-    se[keep_idx] = se_a_s / cs_act
-    se_rob[keep_idx] = se_ra_s / cs_act
-    zvals[keep_idx] = z_a
-    pvals[keep_idx] = p_a
-    vcov_s[np.ix_(keep_idx, keep_idx)] = vcov_a_s
-    with np.errstate(over="ignore", invalid="ignore"):
-        vcov[np.ix_(keep_idx, keep_idx)] = (vcov_a_s / cs_act[:, None]) / cs_act[None, :]
+        v_mu = np.maximum(mu * (1.0 - mu), 1e-12)
+        wt = w_vec * v_mu
+        Q, _ = np.linalg.qr(Xa * np.sqrt(wt)[:, None], mode="reduced")
+        hat = np.sum(Q ** 2, axis=1)
 
-    aic = dev_final + 2.0 * rank
-    bic = dev_final + math.log(max(n, 1)) * rank
+        # HC0 sandwich robust covariance (in O(1) scaled coordinates)
+        u = (y - mu) * w_vec
+        meat_s = (Xa * u[:, None]).T @ (Xa * u[:, None])
+        vcov_rob_a_s = vcov_a_s @ meat_s @ vcov_a_s
+        se_ra_s = np.sqrt(np.maximum(np.diag(vcov_rob_a_s), 0.0))
+
+        with np.errstate(divide="ignore", invalid="ignore"):
+            z_a = beta_a / np.where(se_a_s > 0.0, se_a_s, float("nan"))
+        p_a = 2.0 * stats.norm.sf(np.abs(z_a))
+
+        beta[keep_idx] = beta_a / cs_act
+        se[keep_idx] = se_a_s / cs_act
+        se_rob[keep_idx] = se_ra_s / cs_act
+        zvals[keep_idx] = z_a
+        pvals[keep_idx] = p_a
+        vcov_s[np.ix_(keep_idx, keep_idx)] = vcov_a_s
+        with np.errstate(over="ignore", invalid="ignore"):
+            vcov[np.ix_(keep_idx, keep_idx)] = (vcov_a_s / cs_act[:, None]) / cs_act[None, :]
+
     return {
         "beta": beta,
         "se": se,
@@ -259,15 +224,15 @@ def fit_logistic_irls(
         "vcov": vcov,
         "vcov_s": vcov_s,
         "keep_idx": keep_idx,
-        "rank": int(rank),
+        "rank": rank,
         "fitted": mu,
         "linear_pred": eta,
-        "deviance": float(dev_final),
-        "null_deviance": float(d0),
-        "AIC": float(aic),
-        "BIC": float(bic),
-        "df_resid": int(n - rank),
-        "df_null": int(n - 1 if has_intercept else n),
+        "deviance": float(res.deviance),
+        "null_deviance": float(res.null_deviance),
+        "AIC": float(res.aic),
+        "BIC": float(res.bic),
+        "df_resid": int(res.df_resid),
+        "df_null": int(res.df_null),
         "hat": hat,
     }
 

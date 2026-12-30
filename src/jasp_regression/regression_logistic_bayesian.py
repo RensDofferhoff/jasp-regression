@@ -11,6 +11,7 @@ import polars as pl
 from pydantic import Field, model_validator
 
 import jasp
+import jasp_bayes as jbayes
 
 from ._common import (
     build_design_matrix,
@@ -132,7 +133,7 @@ def _bas_glm_impl(
     mcmc_iters: int,
     seed_val: int,
 ) -> dict[str, Any]:
-    import jaspbayes_rs as jb
+    jb = jbayes.import_jaspbayes("Bayesian Logistic Regression")
 
     n = len(y01)
     # Rescale extreme-scale X columns (>1e50 or <1e-50) to O(1) before calling jaspbayes_rs.bas_glm_logistic

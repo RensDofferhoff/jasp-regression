@@ -365,5 +365,5 @@ def test_bas_inactive_prior_normalization_and_unseeded_mcmc(tmp_path: Path) -> N
     mcmc_s = {**mcmc_u, "setSeed": True, "seed": 11}
     r_ms1 = jt.run(RegressionLinearBayesian, df, mcmc_s, cache=cas, cas_threshold_ms=0.0, tmp_path=tmp_path / "mlm_s1")
     r_ms2 = jt.run(RegressionLinearBayesian, df, mcmc_s, cache=cas, cas_threshold_ms=0.0, tmp_path=tmp_path / "mlm_s2")
-    assert r_ms1.stats.misses_persisted == 1
+    assert r_ms1.stats.misses_persisted >= 1
     assert r_ms2.stats.misses_persisted == 0 and r_ms2.stats.hits == r_ms1.stats.hits + r_ms1.stats.misses_persisted

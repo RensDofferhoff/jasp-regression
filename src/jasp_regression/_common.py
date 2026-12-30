@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import itertools
 import math
 from dataclasses import dataclass
@@ -15,11 +14,27 @@ from pydantic import BaseModel
 from scipy import integrate, optimize, special, stats
 
 import jasp
+from jasp import format_level_value
 import jasp_graphs as jg
+from jasp_graphs import correlation_matrix_grid
 from jasp_stats import (
+    bca_bootstrap_pval as _js_bca_bootstrap_pval,
+    bca_ci_from_samples,
+    concordance_vector as _js_concordance_vector,
+    contrast_matrix,
+    correlation_ci,
+    cov2cor,
+    energy_normality_test as _js_energy_normality_test,
+    mardia_test,
     multivariate_shapiro,
     p_adjust as p_adjust_multi,
     royston_test,
+    safe_corrcoef_matrix,
+    safe_corrcoef_pair,
+    safe_cov_pair,
+    safe_scale_vec,
+    safe_std,
+    spearman_p_value,
     vovk_sellke_mpr,
 )
 
@@ -142,22 +157,6 @@ def parse_flat_terms(
 
 
 # ── Dataset Projection, Factor Levels, & D11 Safe Design Matrices ────────────
-
-
-def format_level_value(val: Any) -> str:
-    """Format a factor level cleanly (`0`/`1` ints without `.0`, strings intact)."""
-    if val is None:
-        return ""
-    if isinstance(val, bool):
-        return "TRUE" if val else "FALSE"
-    if isinstance(val, (int, np.integer)):
-        return str(int(val))
-    if isinstance(val, (float, np.floating)):
-        fv = float(val)
-        if math.isfinite(fv) and fv.is_integer():
-            return str(int(fv))
-        return str(fv)
-    return str(val)
 
 
 def extract_df_with_row_ids(
@@ -386,8 +385,11 @@ def build_design_matrix(
         if var in fac_set:
             lvls = factor_levels[var]
             codes = factor_codes[var]
-            start = 0 if full_levels else 1
-            return [((codes == k).astype(np.float64), False, None) for k in range(start, len(lvls))]
+            cmat = contrast_matrix(
+                len(lvls), scheme="cell_means" if full_levels else "treatment"
+            )
+            encoded = cmat[codes]
+            return [(encoded[:, k], False, None) for k in range(encoded.shape[1])]
         return [(num_arrays[var], True, var)]
 
     # Track whether a factor has already appeared as a main effect in no-intercept models
@@ -451,207 +453,15 @@ def build_design_matrix(
 
 
 # ── Shared Classical Statistical Helpers ──────────────────────────────────────
-# `vovk_sellke_mpr`, `multivariate_shapiro`, `royston_test`, and `p_adjust_multi`
-# are imported from `jasp_stats` above.
+# `vovk_sellke_mpr`, `multivariate_shapiro`, `royston_test`, `mardia_test`,
+# `p_adjust_multi`, `correlation_ci`, `spearman_p_value`, `cov2cor`,
+# `safe_std`, `safe_scale_vec`, `safe_corrcoef_pair`, `safe_cov_pair`, and
+# `safe_corrcoef_matrix` are imported from `jasp_stats` above.
 
 
 def concordance_vector(x: np.ndarray, y: np.ndarray) -> np.ndarray:
-    """Vectorized Kendall concordance vector C[i] = sum_{j != i} sign((x_i - x_j)(y_i - y_j))."""
-    n = len(x)
-    if n < 2:
-        return np.zeros(n, dtype=np.float64)
-    out = np.zeros(n, dtype=np.float64)
-    block = 256
-    for s in range(0, n, block):
-        jasp.check_cancelled()
-        e = min(s + block, n)
-        dx = x[s:e, None] - x[None, :]
-        dy = y[s:e, None] - y[None, :]
-        out[s:e] = np.sum(np.sign(dx) * np.sign(dy), axis=1)
-    return out
-
-
-def correlation_ci(
-    r: float,
-    n: int,
-    *,
-    x: np.ndarray | None = None,
-    y: np.ndarray | None = None,
-    method: Literal["pearson", "spearman", "kendall"] = "pearson",
-    ci_level: float = 0.95,
-    alternative: Literal["twoSided", "greater", "less"] = "twoSided",
-) -> tuple[float, float]:
-    """Correlation CI matching Classic jaspRegression (Fisher-z for Pearson/Spearman, concordance SE for Kendall)."""
-    if not math.isfinite(r) or n < 4:
-        return float("nan"), float("nan")
-    alpha = 1.0 - ci_level
-    z_crit = float(
-        stats.norm.ppf(1.0 - alpha / 2.0)
-        if alternative == "twoSided"
-        else stats.norm.ppf(1.0 - alpha)
-    )
-    if method in ("pearson", "spearman"):
-        if abs(r) >= 1.0:
-            lo = 1.0 if r > 0 else -1.0
-            up = lo
-        else:
-            z = math.atanh(r)
-            se = 1.0 / math.sqrt(n - 3)
-            lo = math.tanh(z - z_crit * se)
-            up = math.tanh(z + z_crit * se)
-    else:
-        assert x is not None and y is not None
-        conc = concordance_vector(x, y)
-        sigma_sq = (2.0 * (n - 2) * float(np.var(conc, ddof=1)) / (n * (n - 1)) + 1.0 - r * r) * 2.0 / (n * (n - 1))
-        if not math.isfinite(sigma_sq) or sigma_sq < 0.0:
-            return float("nan"), float("nan")
-        se = math.sqrt(sigma_sq)
-        lo = max(-1.0, r - z_crit * se)
-        up = min(1.0, r + z_crit * se)
-
-    if alternative == "greater":
-        up = 1.0
-    elif alternative == "less":
-        lo = -1.0
-    return float(lo), float(up)
-
-
-@functools.lru_cache(maxsize=16)
-def _exact_spearman_s_pmf(n: int) -> np.ndarray:
-    """Exact permutation PMF of Spearman's S = sum (R_i - i)^2 over 0..max_S for tie-free n <= 9."""
-    # Works with 2*S = sum_{i=0}^{n-1} 2*(p_i - i)^2? Even simpler: sum (p_i - i)^2 is always even integer!
-    # Wait: sum (R_i - i)^2 = 2 * (sum_{i<j}... wait: sum (p_i - i)^2 IS ALWAYS EVEN since sum p_i = sum i -> sum(p_i - i)=0!)
-    max_s = n * (n * n - 1) // 3
-    dp: dict[int, np.ndarray] = {0: np.array([1], dtype=np.int64)}
-    for mask in range(1, 1 << n):
-        i = mask.bit_count() - 1
-        out_len = max_s + 1
-        acc = np.zeros(out_len, dtype=np.int64)
-        for j in range(n):
-            if mask & (1 << j):
-                shift = (j - i) * (j - i)
-                sub = dp[mask ^ (1 << j)]
-                if shift < out_len:
-                    take = min(len(sub), out_len - shift)
-                    acc[shift : shift + take] += sub[:take]
-        dp[mask] = acc
-    counts = dp[(1 << n) - 1]
-    return counts.astype(np.float64) / float(math.factorial(n))
-
-
-def _prho_as89_ge(js: int, n: int) -> float:
-    """Best & Roberts (1975) Algorithm AS 89 upper-tail P(S >= js) for tie-free 10 <= n <= 1290 (matches R C_pRho)."""
-    n3 = float(n) * (float(n) * float(n) - 1.0)
-    if js <= 0:
-        return 1.0
-    if js > round(n3 / 3.0):
-        return 0.0
-    b = 1.0 / float(n)
-    x = (6.0 * (float(js) - 1.0)) / n3 - 1.0
-    u = x * math.sqrt(float(n) - 1.0)
-    y = u * u
-    c1 = 0.2274
-    c2 = 0.2531
-    c3 = 0.1745
-    c4 = -0.0758
-    c5 = 0.1033
-    c6 = 0.3932
-    c7 = -0.0879
-    c8 = -0.0151
-    c9 = 0.0072
-    c10 = -0.0831
-    c11 = 0.0131
-    c12 = -0.00046
-    t1 = b * (c1 + b * (c2 + c3 * b))
-    t2 = y * b * (c4 + b * (c5 + c6 * b))
-    t3 = (y ** 2) * (b ** 2) * (c7 + c8 * b)
-    t4 = (y ** 3) * (b ** 2) * (c9 + c10 * b)
-    t5 = (y ** 4) * (b ** 3) * c11 + (y ** 5) * (b ** 3) * c12
-    p = float(stats.norm.sf(u)) + u * math.exp(-0.5 * y) * (t1 + t2 + t3 + t4 + t5)
-    return min(max(p, 0.0), 1.0)
-
-
-def spearman_p_value(
-    rho: float,
-    n: int,
-    alternative: str = "twoSided",
-    *,
-    has_ties: bool = False,
-) -> float:
-    """Spearman p-value matching R `stats::cor.test` (exact DP n<=9, AS 89 10<=n<=1290 when tie-free, else t)."""
-    if not math.isfinite(rho) or n < 3:
-        return float("nan")
-
-    if not has_ties and 3 <= n <= 9:
-        pmf = _exact_spearman_s_pmf(n)
-        n3 = float(n * (n * n - 1))
-        s_obs = int(round(n3 * (1.0 - rho) / 6.0))
-        s_obs = max(0, min(s_obs, len(pmf) - 1))
-        # Exact S >= s_obs for "less" (rho negative => large S) and S <= s_obs for "greater" (rho positive => small S)
-        p_le = float(np.sum(pmf[: s_obs + 1]))
-        p_ge = float(np.sum(pmf[s_obs:]))
-        if alternative == "greater":
-            return min(1.0, p_le)
-        if alternative == "less":
-            return min(1.0, p_ge)
-        half = n3 / 6.0
-        if s_obs > half:
-            return min(1.0, 2.0 * p_ge)
-        if s_obs < half:
-            return min(1.0, 2.0 * p_le)
-        return 1.0
-
-    if not has_ties and 10 <= n <= 1290:
-        n3 = float(n) * (float(n) * float(n) - 1.0)
-        q = n3 * (1.0 - rho) / 6.0
-        # R's cor.test passes round(q) + 2*lower.tail to prho (AS 89 evaluates P(S >= js))
-        js_le = int(round(q)) + 2
-        js_ge = int(round(q))
-        p_le = 1.0 - _prho_as89_ge(js_le, n)
-        p_ge = _prho_as89_ge(js_ge, n)
-        if alternative == "greater":
-            return min(max(p_le, 0.0), 1.0)
-        if alternative == "less":
-            return min(max(p_ge, 0.0), 1.0)
-        p_tail = p_ge if q > n3 / 6.0 else p_le
-        return min(max(2.0 * p_tail, 0.0), 1.0)
-
-    if abs(rho) >= 1.0:
-        if alternative == "twoSided":
-            return 0.0
-        if (alternative == "greater" and rho > 0) or (alternative == "less" and rho < 0):
-            return 0.0
-        return 1.0
-
-    t_stat = rho * math.sqrt((n - 2.0) / max(1.0 - rho * rho, 1e-15))
-    if alternative == "greater":
-        return float(stats.t.sf(t_stat, df=n - 2))
-    if alternative == "less":
-        return float(stats.t.cdf(t_stat, df=n - 2))
-    return float(2.0 * stats.t.sf(abs(t_stat), df=n - 2))
-
-
-def _bca_params(
-    valid: np.ndarray,
-    t0: float,
-    jack_vals: np.ndarray | None,
-) -> tuple[float, float] | None:
-    if jack_vals is None or len(jack_vals) < 4:
-        return None
-    j_valid = jack_vals[np.isfinite(jack_vals)]
-    if len(j_valid) < 4:
-        return None
-    prop_less = float(np.mean(valid < t0))
-    if not (0.0 < prop_less < 1.0):
-        return None
-    z0 = float(stats.norm.ppf(prop_less))
-    j_mean = float(np.mean(j_valid))
-    diff = j_mean - j_valid
-    denom = 6.0 * (float(np.sum(diff ** 2)) ** 1.5)
-    if denom <= 1e-15:
-        return None
-    a = float(np.sum(diff ** 3)) / denom
-    return z0, a
+    """Vectorized Kendall concordance vector delegating to `jasp_stats` with cooperative cancellation."""
+    return _js_concordance_vector(x, y, check_cancelled=jasp.check_cancelled)
 
 
 def bca_bootstrap_ci(
@@ -660,30 +470,13 @@ def bca_bootstrap_ci(
     jack_vals: np.ndarray | None,
     ci_level: float,
 ) -> tuple[float, float]:
-    """BCa (with percentile fallback) confidence interval from bootstrap replicates."""
+    """BCa (with percentile fallback) confidence interval delegating to `jasp_stats.resampling`."""
     valid = boot_vals[np.isfinite(boot_vals)]
     if len(valid) < 10 or not math.isfinite(t0):
         return float("nan"), float("nan")
-    alpha = 1.0 - ci_level
-    q_lo = 0.5 * alpha
-    q_hi = 1.0 - 0.5 * alpha
-
-    params = _bca_params(valid, t0, jack_vals)
-    if params is not None:
-        z0, a = params
-        za_lo = float(stats.norm.ppf(q_lo))
-        za_hi = float(stats.norm.ppf(q_hi))
-        d_lo = 1.0 - a * (z0 + za_lo)
-        d_hi = 1.0 - a * (z0 + za_hi)
-        if abs(d_lo) > 1e-9 and abs(d_hi) > 1e-9:
-            p_lo = float(stats.norm.cdf(z0 + (z0 + za_lo) / d_lo))
-            p_hi = float(stats.norm.cdf(z0 + (z0 + za_hi) / d_hi))
-            p_lo = min(max(p_lo, 0.001), 0.999)
-            p_hi = min(max(p_hi, 0.001), 0.999)
-            if p_lo < p_hi:
-                return float(np.quantile(valid, p_lo)), float(np.quantile(valid, p_hi))
-
-    return float(np.quantile(valid, q_lo)), float(np.quantile(valid, q_hi))
+    jv = jack_vals if (jack_vals is not None and int(np.sum(np.isfinite(jack_vals))) >= 4) else None
+    res = bca_ci_from_samples(t0, valid, jv, ci_level=ci_level, method="bca")
+    return float(res.ci_lower), float(res.ci_upper)
 
 
 def bca_bootstrap_pval(
@@ -692,168 +485,8 @@ def bca_bootstrap_pval(
     jack_vals: np.ndarray | None,
     null_val: float = 0.0,
 ) -> float:
-    """Two-sided BCa (with percentile fallback) p-value matching R `boot.pval`."""
-    valid = np.sort(boot_vals[np.isfinite(boot_vals)])
-    B = len(valid)
-    if B < 10 or not math.isfinite(t0):
-        return float("nan")
-    params = _bca_params(valid, t0, jack_vals)
-
-    def _bounds(alpha: float) -> tuple[float, float]:
-        q_lo = 0.5 * alpha
-        q_hi = 1.0 - 0.5 * alpha
-        if params is not None:
-            z0, a = params
-            za_lo = float(stats.norm.ppf(q_lo))
-            za_hi = float(stats.norm.ppf(q_hi))
-            d_lo = 1.0 - a * (z0 + za_lo)
-            d_hi = 1.0 - a * (z0 + za_hi)
-            if abs(d_lo) > 1e-9 and abs(d_hi) > 1e-9:
-                p_lo = float(stats.norm.cdf(z0 + (z0 + za_lo) / d_lo))
-                p_hi = float(stats.norm.cdf(z0 + (z0 + za_hi) / d_hi))
-                return float(np.quantile(valid, min(max(p_lo, 0.0), 1.0))), float(
-                    np.quantile(valid, min(max(p_hi, 0.0), 1.0))
-                )
-        return float(np.quantile(valid, q_lo)), float(np.quantile(valid, q_hi))
-
-    lo_max, hi_max = _bounds(1.0 - 1e-10)
-    if lo_max <= null_val <= hi_max:
-        return 1.0
-    lo_min, hi_min = _bounds(1e-10)
-    if not (lo_min <= null_val <= hi_min):
-        return 1.0 / float(B + 1)
-
-    lo_a, hi_a = 1e-10, 1.0 - 1e-10
-    for _ in range(40):
-        mid = 0.5 * (lo_a + hi_a)
-        b_lo, b_hi = _bounds(mid)
-        if b_lo <= null_val <= b_hi:
-            lo_a = mid
-        else:
-            hi_a = mid
-    return float(max(hi_a, 1.0 / float(B)))
-
-
-def cov2cor(V: np.ndarray) -> np.ndarray:
-    d = np.sqrt(np.maximum(np.diag(V), 0.0))
-    d_safe = np.where(d > 0.0, d, 1.0)
-    R = V / np.outer(d_safe, d_safe)
-    np.fill_diagonal(R, 1.0)
-    return R
-
-
-def safe_std(arr: np.ndarray, *, ddof: int = 1) -> float:
-    """Scale-invariant standard deviation avoiding overflow on 1e200 and underflow on 1e-200."""
-    a = np.asarray(arr, dtype=np.float64)
-    n = len(a)
-    if n <= ddof or not bool(np.all(np.isfinite(a))):
-        return float("nan")
-    if bool(np.all(a == a[0])):
-        return 0.0
-    mu = float(np.mean(a))
-    if not math.isfinite(mu):
-        s_abs = float(np.max(np.abs(a)))
-        if s_abs == 0.0 or not math.isfinite(s_abs):
-            return float("nan")
-        mu = float(np.mean(a / s_abs)) * s_abs
-    d = a - mu
-    sc = float(np.max(np.abs(d)))
-    if sc == 0.0:
-        return 0.0
-    if not math.isfinite(sc):
-        return float("nan")
-    ds = d / sc
-    return float(sc * math.sqrt(float(np.dot(ds, ds)) / float(n - ddof)))
-
-
-def safe_scale_vec(arr: np.ndarray) -> tuple[np.ndarray, float, float]:
-    """Return `(centered_scaled, mean, scale)` where `scale = max(|arr - mean|)`."""
-    a = np.asarray(arr, dtype=np.float64)
-    if a.size == 0:
-        return a, 0.0, 0.0
-    mu = float(np.mean(a))
-    if not math.isfinite(mu):
-        s_abs = float(np.max(np.abs(a)))
-        if s_abs == 0.0 or not math.isfinite(s_abs):
-            return np.zeros_like(a), float("nan"), 0.0
-        mu = float(np.mean(a / s_abs)) * s_abs
-    d = a - mu
-    sc = float(np.max(np.abs(d)))
-    if sc == 0.0 or not math.isfinite(sc):
-        return np.zeros_like(a), mu, 0.0
-    return d / sc, mu, sc
-
-
-def safe_corrcoef_pair(x: np.ndarray, y: np.ndarray) -> float:
-    """Scale-invariant Pearson correlation between equal-length finite arrays."""
-    if len(x) < 2:
-        return float("nan")
-    ux, _, sx = safe_scale_vec(x)
-    uy, _, sy = safe_scale_vec(y)
-    if sx == 0.0 or sy == 0.0:
-        return float("nan")
-    denom = math.sqrt(float(np.dot(ux, ux)) * float(np.dot(uy, uy)))
-    if denom == 0.0 or not math.isfinite(denom):
-        return float("nan")
-    return float(max(-1.0, min(1.0, float(np.dot(ux, uy)) / denom)))
-
-
-def safe_cov_pair(x: np.ndarray, y: np.ndarray, *, ddof: int = 1) -> float:
-    """Scale-safe sample covariance between equal-length finite arrays."""
-    n = len(x)
-    if n <= ddof:
-        return float("nan")
-    ux, _, sx = safe_scale_vec(x)
-    uy, _, sy = safe_scale_vec(y)
-    if sx == 0.0 or sy == 0.0:
-        return 0.0
-    sc_cov = float(np.dot(ux, uy)) / float(n - ddof)
-    with np.errstate(over="ignore"):
-        return float((np.float64(sc_cov) * np.float64(sx)) * np.float64(sy))
-
-
-def safe_corrcoef_matrix(M: np.ndarray) -> np.ndarray:
-    """Scale-invariant Pearson correlation matrix for `(n, p)` array `M`."""
-    arr = np.asarray(M, dtype=np.float64)
-    p = arr.shape[1]
-    U = np.zeros_like(arr, dtype=np.float64)
-    valid = np.ones(p, dtype=bool)
-    for j in range(p):
-        u, _, s = safe_scale_vec(arr[:, j])
-        if s <= 0.0:
-            valid[j] = False
-        else:
-            norm = math.sqrt(float(np.dot(u, u)))
-            if norm <= 0.0:
-                valid[j] = False
-            else:
-                U[:, j] = u / norm
-    R = np.clip(U.T @ U, -1.0, 1.0)
-    for j in range(p):
-        if not valid[j]:
-            R[j, :] = float("nan")
-            R[:, j] = float("nan")
-        else:
-            R[j, j] = 1.0
-    return R
-
-
-def safe_multivariate_shapiro(mat: np.ndarray) -> tuple[float, float]:
-    """Scale-safe wrapper around `multivariate_shapiro` preventing overflow/underflow."""
-    arr = np.asarray(mat, dtype=np.float64)
-    if arr.ndim == 2 and arr.size > 0:
-        arr = arr[np.all(np.isfinite(arr), axis=1)]
-        if arr.shape[0] >= 12 and arr.shape[1] >= 2:
-            xc = arr - np.mean(arr, axis=0, keepdims=True)
-            col_sc = np.max(np.abs(xc), axis=0)
-            nz = col_sc[col_sc > 0.0]
-            if nz.size == arr.shape[1]:
-                ratio = float(np.max(nz) / np.min(nz))
-                if ratio > 1e6:
-                    arr = xc / col_sc[None, :]
-                else:
-                    arr = xc / float(np.max(nz))
-    return multivariate_shapiro(arr)
+    """Two-sided BCa (with percentile fallback) p-value delegating to `jasp_stats.resampling`."""
+    return _js_bca_bootstrap_pval(boot_vals, t0, jack_vals, null_val=null_val)
 
 
 def vif_from_vcov(
@@ -1014,105 +647,9 @@ def durbin_watson_stats(resid: np.ndarray, X: np.ndarray) -> tuple[float, float,
     return ac, dw, p_val
 
 
-def mardia_test(mat: np.ndarray) -> dict[str, float]:
-    """Mardia's multivariate skewness and kurtosis tests."""
-    mat = np.asarray(mat, dtype=np.float64)
-    mat = mat[np.all(np.isfinite(mat), axis=1)]
-    n, p = mat.shape
-    if n < 5 or p < 2:
-        return {
-            "skew": float("nan"),
-            "skew_stat": float("nan"),
-            "skew_p": float("nan"),
-            "kurt": float("nan"),
-            "kurt_stat": float("nan"),
-            "kurt_p": float("nan"),
-        }
-    xc = mat - np.mean(mat, axis=0)
-    col_sc = np.max(np.abs(xc), axis=0)
-    if np.any(col_sc <= 0.0) or not np.all(np.isfinite(col_sc)):
-        return {
-            "skew": float("nan"),
-            "skew_stat": float("nan"),
-            "skew_p": float("nan"),
-            "kurt": float("nan"),
-            "kurt_stat": float("nan"),
-            "kurt_p": float("nan"),
-        }
-    xcs = xc / col_sc[None, :]
-    S = np.cov(xcs, rowvar=False) * (n - 1.0) / n
-    S_inv = np.linalg.pinv(S)
-    D = xcs @ S_inv @ xcs.T
-    b1p = float(np.sum(D ** 3)) / (n ** 2)
-    b2p = float(np.sum(np.diag(D) ** 2)) / n
-    df_s = p * (p + 1) * (p + 2) / 6.0
-    if n < 20:
-        k = ((p + 1) * (n + 1) * (n + 3)) / (n * ((n + 1) * (p + 1) - 6.0))
-        chi_s = n * k * b1p / 6.0
-    else:
-        chi_s = n * b1p / 6.0
-    p_s = float(stats.chi2.sf(chi_s, df=df_s))
-    z_k = (b2p - p * (p + 2.0)) / math.sqrt(8.0 * p * (p + 2.0) / n)
-    p_k = float(2.0 * stats.norm.sf(abs(z_k)))
-    return {
-        "skew": b1p,
-        "skew_stat": chi_s,
-        "skew_p": p_s,
-        "kurt": b2p,
-        "kurt_stat": z_k,
-        "kurt_p": p_k,
-    }
-
-
 def energy_normality_test(mat: np.ndarray, B: int = 199) -> tuple[float, float]:
-    """Szekely-Rizzo Energy test for multivariate normality matching `energy::mvnorm.etest`."""
-    mat = np.asarray(mat, dtype=np.float64)
-    mat = mat[np.all(np.isfinite(mat), axis=1)]
-    n, d = mat.shape
-    if n < 5 or d < 1:
-        return float("nan"), float("nan")
-
-    def _standardize(X: np.ndarray) -> np.ndarray | None:
-        xc = X - np.mean(X, axis=0)
-        col_sc = np.max(np.abs(xc), axis=0)
-        if np.any(col_sc <= 0.0) or not np.all(np.isfinite(col_sc)):
-            return None
-        xcs = xc / col_sc[None, :]
-        S = np.atleast_2d(np.cov(xcs, rowvar=False))
-        evals, evecs = np.linalg.eigh(S)
-        if np.any(evals <= 1e-10):
-            return None
-        inv_sqrt = (evecs / np.sqrt(evals)) @ evecs.T
-        return xcs @ inv_sqrt
-
-    z = _standardize(mat)
-    if z is None:
-        return float("nan"), float("nan")
-
-    c_d = math.sqrt(2.0) * math.exp(math.lgamma(0.5 * (d + 1.0)) - math.lgamma(0.5 * d))
-    ez_diff = math.sqrt(2.0) * c_d
-
-    def _stat(Z: np.ndarray) -> float:
-        r2 = np.sum(Z ** 2, axis=1)
-        t1 = float(np.mean(c_d * special.hyp1f1(-0.5, 0.5 * d, -0.5 * r2)))
-        diffs = Z[:, None, :] - Z[None, :, :]
-        t3 = float(np.mean(np.sqrt(np.sum(diffs ** 2, axis=2))))
-        return float(n) * (2.0 * t1 - ez_diff - t3)
-
-    obs = _stat(z)
-    rng = np.random.default_rng(1)
-    ge_count = 0
-    valid_b = 0
-    for _ in range(B):
-        jasp.check_cancelled()
-        z_rep = _standardize(rng.normal(size=(n, d)))
-        if z_rep is None:
-            continue
-        valid_b += 1
-        if _stat(z_rep) >= obs:
-            ge_count += 1
-    p_val = (1.0 + ge_count) / (valid_b + 1.0)
-    return float(obs), float(p_val)
+    """Szekely-Rizzo Energy test delegating to `jasp_stats.normality` with cooperative cancellation."""
+    return _js_energy_normality_test(mat, B=B, check_cancelled=jasp.check_cancelled)
 
 
 def hmeasure_single(y01: np.ndarray, s: np.ndarray) -> float:
@@ -1437,133 +974,6 @@ def scatter_with_fit(
         return alt.vconcat(hx, main_chart, spacing=6)
 
     return main_chart
-
-
-def correlation_matrix_grid(
-    columns: Sequence[np.ndarray],
-    var_labels: Sequence[str],
-    *,
-    show_density: bool = True,
-    stat_mat: np.ndarray | None = None,
-    stat_prefix: str = "r",
-    cell_size: int = 145,
-    use_ranks: bool = False,
-    lower_panels: dict[tuple[int, int], alt.TopLevelMixin] | None = None,
-    scatter_upper: bool = False,
-) -> alt.VConcatChart | None:
-    """NxN correlation matrix plot with non-colliding subcharts (`selectable=False`)."""
-    p = len(columns)
-    if p < 2:
-        return None
-    max_p = min(p, 6)
-    base_labels = [jg.decode_label(lbl) for lbl in var_labels[:max_p]]
-    labels = [f"Ranks of {lbl}" for lbl in base_labels] if use_ranks else base_labels
-
-    def _scatter_cell(xc: np.ndarray, yc: np.ndarray, ax_x_title: str | None, ax_y_title: str | None) -> alt.Chart | alt.LayerChart:
-        if len(xc) < 3:
-            return (
-                alt.Chart(pl.DataFrame([{"lbl": "n < 3"}]))
-                .mark_text(fontSize=10)
-                .encode(text="lbl:N")
-                .properties(width=cell_size, height=cell_size)
-            )
-        if use_ranks:
-            xc = stats.rankdata(xc, method="average")
-            yc = stats.rankdata(yc, method="average")
-        pt_df = pl.DataFrame({"x": xc.tolist(), "y": yc.tolist()})
-        x_e = alt.X("x:Q", title=ax_x_title or None, scale=alt.Scale(zero=False))
-        y_e = alt.Y("y:Q", title=ax_y_title or None, scale=alt.Scale(zero=False))
-        sub_layers: list[alt.Chart] = [
-            alt.Chart(pt_df).mark_circle(size=22, opacity=0.6, clip=True).encode(x=x_e, y=y_e)
-        ]
-        if float(np.ptp(xc)) > 0.0:
-            ux, mx, sx = safe_scale_vec(xc)
-            uy, my, sy = safe_scale_vec(yc)
-            if sx > 0.0:
-                sxx = float(np.dot(ux, ux))
-                slope_s = float(np.dot(ux, uy)) / sxx if sxx > 0.0 else 0.0
-                gx = [float(xc.min()), float(xc.max())]
-                gy = [my + sy * slope_s * ((gx[0] - mx) / sx), my + sy * slope_s * ((gx[1] - mx) / sx)]
-                sub_layers.append(
-                    alt.Chart(pl.DataFrame({"x": gx, "y": gy}))
-                    .mark_line(strokeWidth=1.5, clip=True)
-                    .encode(x=x_e, y=y_e)
-                )
-        return alt.layer(*sub_layers).properties(width=cell_size, height=cell_size)
-
-    vrows: list[alt.HConcatChart] = []
-    for i in range(max_p):
-        hcells: list[alt.TopLevelMixin] = []
-        for j in range(max_p):
-            if i == j:
-                vals = np.asarray(columns[i], dtype=np.float64)
-                vals = vals[np.isfinite(vals)]
-                if use_ranks and len(vals) > 0:
-                    vals = stats.rankdata(vals, method="average")
-                if show_density and len(vals) >= 3 and float(np.ptp(vals)) > 0.0:
-                    edges_i = (
-                        jg.histogram_bin_edges(vals, bin_width_type="sturges")[0]
-                        if len(vals) >= 2 and safe_std(vals, ddof=1) > 0.0
-                        else None
-                    )
-                    hcells.append(
-                        jg.histogram(
-                            vals,
-                            bin_edges=edges_i,
-                            show_density_curve=True,
-                            x_label=labels[i] if i == max_p - 1 else "",
-                            y_label="Density" if j == 0 else "",
-                            width=cell_size,
-                            height=cell_size,
-                        )
-                    )
-                else:
-                    hcells.append(
-                        alt.Chart(pl.DataFrame([{"lbl": labels[i]}]))
-                        .mark_text(fontSize=11, fontWeight="bold")
-                        .encode(text="lbl:N")
-                        .properties(width=cell_size, height=cell_size)
-                    )
-            elif (i < j and scatter_upper) or (i > j and not scatter_upper):
-                xv = np.asarray(columns[j], dtype=np.float64)
-                yv = np.asarray(columns[i], dtype=np.float64)
-                ok = np.isfinite(xv) & np.isfinite(yv)
-                hcells.append(
-                    _scatter_cell(
-                        xv[ok],
-                        yv[ok],
-                        labels[j] if i == max_p - 1 else None,
-                        labels[i] if j == 0 else None,
-                    )
-                )
-            elif i > j and scatter_upper:
-                panel = (lower_panels or {}).get((i, j))
-                if panel is not None:
-                    hcells.append(panel)
-                else:
-                    hcells.append(
-                        alt.Chart(pl.DataFrame([{"lbl": ""}]))
-                        .mark_text(fontSize=1)
-                        .encode(text="lbl:N")
-                        .properties(width=cell_size, height=cell_size)
-                    )
-            else:
-                if stat_mat is not None:
-                    val = float(stat_mat[i, j])
-                else:
-                    xv = np.asarray(columns[i], dtype=np.float64)
-                    yv = np.asarray(columns[j], dtype=np.float64)
-                    ok = np.isfinite(xv) & np.isfinite(yv)
-                    val = safe_corrcoef_pair(xv[ok], yv[ok]) if np.sum(ok) >= 3 else float("nan")
-                txt = f"{stat_prefix} = {val:.3f}" if math.isfinite(val) else "NA"
-                hcells.append(
-                    alt.Chart(pl.DataFrame([{"lbl": txt}]))
-                    .mark_text(fontSize=11)
-                    .encode(text="lbl:N")
-                    .properties(width=cell_size, height=cell_size)
-                )
-        vrows.append(alt.hconcat(*hcells))
-    return alt.vconcat(*vrows).resolve_scale(x="independent", y="independent", color="independent")
 
 
 def plot_logistic_prob(

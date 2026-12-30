@@ -12,6 +12,7 @@ from scipy import stats
 
 import jasp
 import jasp_graphs as jg
+from jasp_stats import partial_corr_one, residualize_pair
 
 from ._common import (
     correlation_ci,
@@ -21,10 +22,8 @@ from ._common import (
     mardia_test,
     multivariate_shapiro,
     royston_test,
-    safe_corrcoef_matrix,
     safe_corrcoef_pair,
     safe_cov_pair,
-    safe_multivariate_shapiro,
     safe_scale_vec,
     safe_std,
     scatter_with_fit,
@@ -79,98 +78,6 @@ class CorrelationOptions(jasp.OptionsModel):
         return max(100, v)
 
 
-def _residualize_pair(x: np.ndarray, y: np.ndarray, Z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Residualize x and y against [1, Z] via least squares."""
-    X_z = np.column_stack([np.ones(len(x), dtype=np.float64), Z])
-    bx, *_ = np.linalg.lstsq(X_z, x, rcond=None)
-    by, *_ = np.linalg.lstsq(X_z, y, rcond=None)
-    return x - X_z @ bx, y - X_z @ by
-
-
-def _partial_corr_one(
-    x: np.ndarray,
-    y: np.ndarray,
-    Z: np.ndarray,
-    method: Literal["pearson", "spearman", "kendall"],
-    alternative: Literal["twoSided", "greater", "less"],
-) -> tuple[float, float, float, float]:
-    """Partial correlation matching `ppcor::pcor.test` (`r, p, cov, fish_z`)."""
-    n = len(x)
-    gp = Z.shape[1]
-    if n <= gp + 2:
-        return float("nan"), float("nan"), float("nan"), float("nan")
-    M = np.column_stack([x, y, Z])
-    if method == "pearson":
-        R = safe_corrcoef_matrix(M)
-    elif method == "spearman":
-        Mr = np.column_stack([stats.rankdata(M[:, j]) for j in range(M.shape[1])])
-        R = safe_corrcoef_matrix(Mr)
-    else:
-        k = M.shape[1]
-        R = np.eye(k, dtype=np.float64)
-        for a in range(k):
-            for b in range(a + 1, k):
-                tau, _ = stats.kendalltau(M[:, a], M[:, b], variant="b")
-                if not math.isfinite(tau):
-                    return float("nan"), float("nan"), float("nan"), float("nan")
-                R[a, b] = tau
-                R[b, a] = tau
-
-    if not np.all(np.isfinite(R)):
-        return float("nan"), float("nan"), float("nan"), float("nan")
-    try:
-        P = np.linalg.inv(R)
-    except np.linalg.LinAlgError:
-        P = np.linalg.pinv(R)
-    denom = math.sqrt(max(float(P[0, 0] * P[1, 1]), 0.0))
-    if denom <= 0.0 or not math.isfinite(denom):
-        return float("nan"), float("nan"), float("nan"), float("nan")
-    r_val = float(-P[0, 1] / denom)
-    r_val = max(min(r_val, 1.0), -1.0)
-
-    p_val = float("nan")
-    if method in ("pearson", "spearman"):
-        df_p = n - 2 - gp
-        if df_p > 0:
-            if abs(r_val) >= 1.0:
-                if alternative == "twoSided":
-                    p_val = 0.0
-                elif (alternative == "greater" and r_val > 0) or (alternative == "less" and r_val < 0):
-                    p_val = 0.0
-                else:
-                    p_val = 1.0
-            else:
-                t_stat = r_val * math.sqrt(df_p / (1.0 - r_val * r_val))
-                if alternative == "greater":
-                    p_val = float(stats.t.sf(t_stat, df=df_p))
-                elif alternative == "less":
-                    p_val = float(stats.t.cdf(t_stat, df=df_p))
-                else:
-                    p_val = float(2.0 * stats.t.sf(abs(t_stat), df=df_p))
-    else:
-        n_eff = n - gp
-        if n_eff >= 2:
-            sd = math.sqrt(2.0 * (2.0 * n_eff + 5.0) / (9.0 * n_eff * (n_eff - 1.0)))
-            z_stat = r_val / sd if sd > 0.0 else float("nan")
-            if math.isfinite(z_stat):
-                if alternative == "greater":
-                    p_val = float(stats.norm.sf(z_stat))
-                elif alternative == "less":
-                    p_val = float(stats.norm.cdf(z_stat))
-                else:
-                    p_val = float(2.0 * stats.norm.sf(abs(z_stat)))
-
-    cov_val = float("nan")
-    fish_z = float("nan")
-    if method == "pearson":
-        rx, ry = _residualize_pair(x, y, Z)
-        if len(rx) >= 2:
-            cov_val = safe_cov_pair(rx, ry, ddof=1)
-        if abs(r_val) < 1.0:
-            fish_z = float(math.atanh(r_val))
-    return r_val, p_val, cov_val, fish_z
-
-
 def _corr_effect_size_and_se(
     r_val: float,
     n: int,
@@ -218,11 +125,10 @@ def _cor_pair_p_values(
     if not (n >= 3 and safe_std(xv, ddof=1) > 0.0 and safe_std(yv, ddof=1) > 0.0):
         return {"twoSided": float("nan"), "greater": float("nan"), "less": float("nan")}
     if Zv is not None:
-        out_p: dict[str, float] = {}
-        for alt in ("twoSided", "greater", "less"):
-            _, p_v, _, _ = _partial_corr_one(xv, yv, Zv, method, alt)  # type: ignore[arg-type]
-            out_p[alt] = p_v
-        return out_p
+        return {
+            alt: partial_corr_one(xv, yv, Zv, method=method, alternative=alt).pvalue  # type: ignore[arg-type]
+            for alt in ("twoSided", "greater", "less")
+        }
     if method == "pearson":
         ux, _, _ = safe_scale_vec(xv)
         uy, _, _ = safe_scale_vec(yv)
@@ -287,13 +193,13 @@ def _cor_pair_core_step(
             else:
                 r_val = float(stats.kendalltau(xv, yv, variant="b", alternative="two-sided").statistic)
         else:
-            r_val, _, _, _ = _partial_corr_one(xv, yv, Zv, method, "twoSided")  # type: ignore[arg-type]
+            r_val = partial_corr_one(xv, yv, Zv, method=method, alternative="twoSided").r  # type: ignore[arg-type]
 
     p_by_alt = _cor_pair_p_values(xv, yv, Zv, r_val, n, method)
     fish_z, se_z = _corr_effect_size_and_se(r_val, n, method, n_partial)
 
     if Zv is not None and n >= 3:
-        px, py = _residualize_pair(xv, yv, Zv)
+        px, py = residualize_pair(xv, yv, Zv)
     else:
         px, py = xv, yv
 
@@ -317,8 +223,7 @@ def _stat_cor_vec(x: np.ndarray, y: np.ndarray, Z: np.ndarray | None, method: st
     if len(x) < 3 or safe_std(x, ddof=1) <= 0.0 or safe_std(y, ddof=1) <= 0.0:
         return float("nan")
     if Z is not None:
-        r_v, _, _, _ = _partial_corr_one(x, y, Z, method, "twoSided")  # type: ignore[arg-type]
-        return r_v
+        return partial_corr_one(x, y, Z, method=method, alternative="twoSided").r  # type: ignore[arg-type]
     if method == "pearson":
         return safe_corrcoef_pair(x, y)
     if method == "spearman":
@@ -770,10 +675,10 @@ def Correlation(data: jasp.Dataset, opts: CorrelationOptions) -> jasp.Report:
             mv_comp = core.get("mv_complete", {})
             for grp_lbl in ("All", "Conditioned", "Conditioning", "Residuals"):
                 mat_g = mv_comp.get(grp_lbl)
-                w_g, p_g = safe_multivariate_shapiro(mat_g) if mat_g is not None else (float("nan"), float("nan"))
+                w_g, p_g = multivariate_shapiro(mat_g) if mat_g is not None else (float("nan"), float("nan"))
                 mv_rows.append({"vars": grp_lbl, "test": "Shapiro-Wilk", "statistic": w_g, "p": p_g})
         elif opts.assumptionCheckMultivariateShapiro:
-            w, pv = safe_multivariate_shapiro(mv_raw)
+            w, pv = multivariate_shapiro(mv_raw)
             mv_rows.append({"test": "Shapiro-Wilk", "statistic": w, "p": pv})
         if opts.assumptionCheckMultivariateRoyston:
             h, pv = royston_test(mv_raw)
@@ -819,7 +724,7 @@ def Correlation(data: jasp.Dataset, opts: CorrelationOptions) -> jasp.Report:
                 pm = np.column_stack([rec["x"], rec["y"]])
                 pair_lbl = f"{disp_vars[i]} - {disp_vars[j]}"
                 if opts.assumptionCheckPairwiseShapiro:
-                    w, pv = safe_multivariate_shapiro(pm)
+                    w, pv = multivariate_shapiro(pm)
                     pw_rows.append({"pair": pair_lbl, "test": "Shapiro-Wilk", "statistic": w, "p": pv})
                 if opts.assumptionCheckPairwiseRoyston:
                     h, pv = royston_test(pm)

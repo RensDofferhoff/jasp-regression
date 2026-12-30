@@ -14,6 +14,14 @@ from scipy import optimize, special, stats
 
 import jasp
 import jasp_graphs as jg
+from jasp_stats.glm import (
+    dmu_deta as _dmu_deta,
+    fit_glm_irls,
+    link_fun as _link_fun,
+    link_inv as _link_inv,
+    unit_deviance as _dev_resids_vec,
+    variance_fun as _family_var,
+)
 
 from ._common import (
     DesignMatrix,
@@ -117,112 +125,6 @@ _ALLOWED_LINKS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _link_fun(link: str, mu: np.ndarray) -> np.ndarray:
-    if link == "identity":
-        return mu
-    if link == "log":
-        return np.log(np.maximum(mu, 1e-15))
-    if link == "sqrt":
-        return np.sqrt(np.maximum(mu, 0.0))
-    if link == "inverse":
-        return 1.0 / np.where(np.abs(mu) > 1e-15, mu, 1e-15)
-    if link == "1/mu^2":
-        return 1.0 / np.maximum(mu ** 2, 1e-15)
-    mu_c = np.clip(mu, 1e-15, 1.0 - 1e-15)
-    if link == "logit":
-        return np.log(mu_c / (1.0 - mu_c))
-    if link == "probit":
-        return stats.norm.ppf(mu_c)
-    if link == "cauchit":
-        return stats.cauchy.ppf(mu_c)
-    if link == "cloglog":
-        return np.log(-np.log(1.0 - mu_c))
-    raise ValueError(f"Unsupported link '{link}'")
-
-
-def _link_inv(link: str, eta: np.ndarray) -> np.ndarray:
-    if link == "identity":
-        return eta
-    if link == "log":
-        return np.exp(np.clip(eta, -30.0, 30.0))
-    if link == "sqrt":
-        return np.maximum(eta, 1e-8) ** 2
-    if link == "inverse":
-        return 1.0 / np.where(np.abs(eta) > 1e-12, eta, np.sign(eta) * 1e-12 + 1e-12)
-    if link == "1/mu^2":
-        return 1.0 / np.sqrt(np.maximum(eta, 1e-12))
-    eta_c = np.clip(eta, -30.0, 30.0)
-    if link == "logit":
-        return special.expit(eta_c)
-    if link == "probit":
-        return np.clip(stats.norm.cdf(eta_c), 1e-15, 1.0 - 1e-15)
-    if link == "cauchit":
-        return np.clip(stats.cauchy.cdf(eta_c), 1e-15, 1.0 - 1e-15)
-    if link == "cloglog":
-        return np.clip(-np.expm1(-np.exp(np.clip(eta, -30.0, 7.0))), 1e-15, 1.0 - 1e-15)
-    raise ValueError(f"Unsupported link '{link}'")
-
-
-def _dmu_deta(link: str, eta: np.ndarray, mu: np.ndarray) -> np.ndarray:
-    if link == "identity":
-        return np.ones_like(eta)
-    if link == "log":
-        return np.maximum(mu, 1e-15)
-    if link == "sqrt":
-        return 2.0 * np.sqrt(np.maximum(mu, 1e-15))
-    if link == "inverse":
-        return -(mu ** 2)
-    if link == "1/mu^2":
-        return -0.5 * (mu ** 3)
-    if link == "logit":
-        return np.maximum(mu * (1.0 - mu), 1e-15)
-    if link == "probit":
-        return np.maximum(stats.norm.pdf(np.clip(eta, -30.0, 30.0)), 1e-15)
-    if link == "cauchit":
-        return np.maximum(stats.cauchy.pdf(np.clip(eta, -30.0, 30.0)), 1e-15)
-    if link == "cloglog":
-        e_eta = np.exp(np.clip(eta, -30.0, 7.0))
-        return np.maximum((1.0 - mu) * e_eta, 1e-15)
-    raise ValueError(f"Unsupported link '{link}'")
-
-
-def _family_var(family: str, mu: np.ndarray) -> np.ndarray:
-    if family == "gaussian":
-        return np.ones_like(mu)
-    if family in ("bernoulli", "binomial"):
-        return np.maximum(mu * (1.0 - mu), 1e-15)
-    if family == "poisson":
-        return np.maximum(mu, 1e-15)
-    if family == "gamma":
-        return np.maximum(mu ** 2, 1e-15)
-    if family == "inverseGaussian":
-        return np.maximum(mu ** 3, 1e-15)
-    raise ValueError(f"Unsupported family '{family}'")
-
-
-def _dev_resids_vec(family: str, y: np.ndarray, mu: np.ndarray, w: np.ndarray) -> np.ndarray:
-    if family == "gaussian":
-        return w * ((y - mu) ** 2)
-    if family in ("bernoulli", "binomial"):
-        mu_c = np.clip(mu, 1e-15, 1.0 - 1e-15)
-        t1 = np.where(y > 0.0, y * np.log(np.maximum(y, 1e-15) / mu_c), 0.0)
-        t0 = np.where(y < 1.0, (1.0 - y) * np.log(np.maximum(1.0 - y, 1e-15) / (1.0 - mu_c)), 0.0)
-        return 2.0 * w * (t1 + t0)
-    if family == "poisson":
-        mu_c = np.maximum(mu, 1e-15)
-        t = np.where(y > 0.0, y * np.log(np.maximum(y, 1e-15) / mu_c), 0.0)
-        return 2.0 * w * np.maximum(t - (y - mu_c), 0.0)
-    if family == "gamma":
-        mu_c = np.maximum(mu, 1e-15)
-        y_c = np.maximum(y, 1e-15)
-        return 2.0 * w * np.maximum(-np.log(y_c / mu_c) + (y_c - mu_c) / mu_c, 0.0)
-    if family == "inverseGaussian":
-        mu_c = np.maximum(mu, 1e-15)
-        y_c = np.maximum(y, 1e-15)
-        return w * ((y_c - mu_c) ** 2) / (y_c * (mu_c ** 2))
-    raise ValueError(f"Unsupported family '{family}'")
-
-
 def _valid_eta(family: str, link: str, eta: np.ndarray) -> bool:
     if not np.all(np.isfinite(eta)):
         return False
@@ -245,54 +147,6 @@ def _valid_mu(family: str, mu: np.ndarray) -> bool:
     return True
 
 
-def _glm_aic_bic(
-    family: str,
-    y: np.ndarray,
-    mu: np.ndarray,
-    w: np.ndarray,
-    dev: float,
-    rank: int,
-    n_obs: int,
-    *,
-    y_scale: float = 1.0,
-) -> tuple[float, float]:
-    """Exact R `stats::AIC(glm)` and `stats::BIC(glm)` across all 6 families."""
-    w_sum = float(np.sum(w))
-    if family == "gaussian":
-        log_dev = math.log(max(dev, 1e-300)) + 2.0 * math.log(y_scale)
-        ll = 0.5 * (float(np.sum(np.log(w))) - n_obs * (math.log(2.0 * math.pi) + 1.0 - math.log(n_obs) + log_dev))
-        k_ll = rank + 1
-    elif family == "bernoulli":
-        mu_c = np.clip(mu, 1e-15, 1.0 - 1e-15)
-        ll = float(np.sum(w * (y * np.log(mu_c) + (1.0 - y) * np.log(1.0 - mu_c))))
-        k_ll = rank
-    elif family == "binomial":
-        mu_c = np.clip(mu, 1e-15, 1.0 - 1e-15)
-        m_trials = w
-        k_succ = np.round(y * m_trials)
-        const = special.gammaln(m_trials + 1.0) - special.gammaln(k_succ + 1.0) - special.gammaln(m_trials - k_succ + 1.0)
-        ll = float(np.sum(const + k_succ * np.log(mu_c) + (m_trials - k_succ) * np.log(1.0 - mu_c)))
-        k_ll = rank
-    elif family == "poisson":
-        mu_c = np.maximum(mu, 1e-15)
-        ll = float(np.sum(w * (y * np.log(mu_c) - mu_c - special.gammaln(y + 1.0))))
-        k_ll = rank
-    elif family == "gamma":
-        disp_mle = max(dev / max(w_sum, 1e-12), 1e-12)
-        a = 1.0 / disp_mle
-        ll = float(np.sum(w * stats.gamma.logpdf(np.maximum(y, 1e-15), a=a, scale=np.maximum(mu, 1e-15) * disp_mle)))
-        k_ll = rank + 1
-    elif family == "inverseGaussian":
-        neg_2ll = w_sum * (math.log(max(dev / max(w_sum, 1e-12), 1e-30) * 2.0 * math.pi) + 1.0) + 3.0 * float(np.sum(w * np.log(np.maximum(y, 1e-15))))
-        ll = -0.5 * neg_2ll
-        k_ll = rank + 1
-    else:
-        return float("nan"), float("nan")
-    aic = -2.0 * ll + 2.0 * k_ll
-    bic = -2.0 * ll + math.log(max(n_obs, 1)) * k_ll
-    return float(aic), float(bic)
-
-
 def _fit_edm_glm(
     X: np.ndarray,
     y: np.ndarray,
@@ -306,7 +160,8 @@ def _fit_edm_glm(
     tol: float = 1e-9,
     start_beta: np.ndarray | None = None,
 ) -> dict[str, Any]:
-    """Damped IRLS matching R `stats::glm.fit`."""
+    """Damped IRLS matching R `stats::glm.fit` via `jasp_stats.glm.fit_glm_irls`."""
+    del start_beta  # jasp_stats.glm.fit_glm_irls initializes from family$initialize with damped IRLS
     n, p = X.shape
     y_scale = 1.0
     if family == "gaussian" and link == "identity" and n > 0:
@@ -315,201 +170,59 @@ def _fit_edm_glm(
             y_scale = ymx
     y_work = y / y_scale if y_scale != 1.0 else y
     off_work = offset / y_scale if y_scale != 1.0 else offset
+    est_disp = family in ("gaussian", "gamma", "inverseGaussian")
+
+    if p == 0:
+        eta = off_work.copy()
+        if not _valid_eta(family, link, eta) or not _valid_mu(family, np.asarray(_link_inv(link, eta), dtype=np.float64)):
+            return {
+                "beta": np.empty(0), "se": np.empty(0), "stat": np.empty(0), "p": np.empty(0),
+                "vcov": np.empty((0, 0)), "vcov_s": np.empty((0, 0)), "keep_idx": [], "rank": 0, "disp": 1.0,
+                "disp_s": 1.0, "dev_s": float("inf"), "y_scale": y_scale, "est_disp": est_disp,
+                "fitted": np.full(n, float("nan")), "linear_pred": eta * y_scale,
+                "deviance": float("inf"), "aic": float("nan"), "bic": float("nan"),
+                "df_resid": n, "hat": np.zeros(n),
+                "res_raw": np.full(n, float("nan")), "res_dev": np.full(n, float("nan")),
+                "res_pear": np.full(n, float("nan")), "res_work": np.full(n, float("nan")),
+                "res_dev_s": np.full(n, float("nan")), "res_pear_s": np.full(n, float("nan")),
+            }
 
     if p > 0:
         col_scales = np.max(np.abs(X), axis=0)
         col_scales = np.where((col_scales > 0.0) & np.isfinite(col_scales), col_scales, 1.0)
         Xs = X / col_scales[None, :]
-        _, R_chk = np.linalg.qr(Xs * np.sqrt(w)[:, None], mode="reduced")
-        diag_r = np.abs(np.diag(R_chk))
-        r_tol = 1e-7 * (diag_r[0] if diag_r[0] > 0.0 else 1.0)
-        keep_idx = [j for j in range(p) if diag_r[j] > r_tol]
-        if not keep_idx:
-            keep_idx = [0]
     else:
         col_scales = np.empty(0, dtype=np.float64)
         Xs = X
-        keep_idx = []
-    rank = len(keep_idx)
-    cs_act = col_scales[keep_idx] if rank > 0 else np.empty(0, dtype=np.float64)
-    Xa = Xs[:, keep_idx] if rank > 0 else np.empty((n, 0), dtype=np.float64)
 
-    # Family initialization matching R
-    if family in ("bernoulli", "binomial"):
-        mu = (w * y_work + 0.5) / (w + 1.0)
-    elif family == "poisson":
-        mu = y_work + 0.1
-    elif family in ("gamma", "inverseGaussian"):
-        mu = np.maximum(y_work, 1e-4)
-    else:
-        mu = y_work.copy()
-        if link == "log":
-            mu = np.maximum(mu, 1e-4)
-        elif link == "inverse":
-            mu = np.where(np.abs(mu) > 1e-4, mu, 1e-4)
-
-    use_start = False
-    if start_beta is not None and rank > 0:
-        start_beta_s = (start_beta * cs_act) / y_scale
-        eta_try = Xa @ start_beta_s + off_work
-        if _valid_eta(family, link, eta_try):
-            mu_try = _link_inv(link, eta_try)
-            if _valid_mu(family, mu_try):
-                beta_a = start_beta_s.copy()
-                eta = eta_try
-                mu = mu_try
-                use_start = True
-    if not use_start:
-        eta = _link_fun(link, mu)
-        if not _valid_eta(family, link, eta) or not _valid_mu(family, _link_inv(link, eta)):
-            mu_fb = np.full(n, max(float(np.mean(y_work)), 1e-4), dtype=np.float64)
-            eta = _link_fun(link, mu_fb)
-            mu = _link_inv(link, eta)
-        if rank > 0 and start_beta is not None:
-            try:
-                beta_a, *_ = np.linalg.lstsq(Xa, eta - off_work, rcond=None)
-                eta_ls = Xa @ beta_a + off_work
-                if _valid_eta(family, link, eta_ls) and _valid_mu(family, _link_inv(link, eta_ls)):
-                    eta = eta_ls
-                    mu = _link_inv(link, eta)
-                else:
-                    beta_a = np.zeros(rank, dtype=np.float64)
-            except np.linalg.LinAlgError:
-                beta_a = np.zeros(rank, dtype=np.float64)
-        else:
-            beta_a = np.zeros(rank, dtype=np.float64)
-
-    dev_old = float(np.sum(_dev_resids_vec(family, y_work, mu, w)))
-    if rank == 0:
-        eta = off_work.copy()
-        if not _valid_eta(family, link, eta):
-            return {
-                "beta": np.empty(0), "se": np.empty(0), "stat": np.empty(0), "p": np.empty(0),
-                "vcov": np.empty((0, 0)), "vcov_s": np.empty((0, 0)), "keep_idx": [], "rank": 0, "disp": 1.0,
-                "disp_s": 1.0, "dev_s": float("inf"), "y_scale": y_scale,
-                "est_disp": family in ("gaussian", "gamma", "inverseGaussian"),
-                "fitted": np.full(n, float("nan")), "linear_pred": eta * y_scale,
-                "deviance": float("inf"), "aic": float("nan"), "bic": float("nan"),
-                "df_resid": n, "hat": np.zeros(n),
-                "res_raw": np.full(n, float("nan")), "res_dev": np.full(n, float("nan")),
-                "res_pear": np.full(n, float("nan")), "res_work": np.full(n, float("nan")),
-                "res_dev_s": np.full(n, float("nan")), "res_pear_s": np.full(n, float("nan")),
-            }
-        mu = _link_inv(link, eta)
-        if not _valid_mu(family, mu):
-            return {
-                "beta": np.empty(0), "se": np.empty(0), "stat": np.empty(0), "p": np.empty(0),
-                "vcov": np.empty((0, 0)), "vcov_s": np.empty((0, 0)), "keep_idx": [], "rank": 0, "disp": 1.0,
-                "disp_s": 1.0, "dev_s": float("inf"), "y_scale": y_scale,
-                "est_disp": family in ("gaussian", "gamma", "inverseGaussian"),
-                "fitted": np.full(n, float("nan")), "linear_pred": eta * y_scale,
-                "deviance": float("inf"), "aic": float("nan"), "bic": float("nan"),
-                "df_resid": n, "hat": np.zeros(n),
-                "res_raw": np.full(n, float("nan")), "res_dev": np.full(n, float("nan")),
-                "res_pear": np.full(n, float("nan")), "res_work": np.full(n, float("nan")),
-                "res_dev_s": np.full(n, float("nan")), "res_pear_s": np.full(n, float("nan")),
-            }
-        d_i_s = _dev_resids_vec(family, y_work, mu, w)
-        dev_s = float(np.sum(d_i_s))
-        pear_s = np.sqrt(w) * (y_work - mu) / np.sqrt(_family_var(family, mu))
-        res_dev_s = np.sign(y_work - mu) * np.sqrt(np.maximum(d_i_s, 0.0))
-        df_r = n
-        est_disp = family in ("gaussian", "gamma", "inverseGaussian")
-        disp_s = float(np.sum(pear_s ** 2) / max(df_r, 1)) if est_disp else 1.0
-        with np.errstate(over="ignore"):
-            y_sc_sq = np.float64(y_scale) ** 2
-            dev_final = float(np.float64(dev_s) * y_sc_sq) if y_scale != 1.0 else dev_s
-            disp = float(np.float64(disp_s) * y_sc_sq) if (est_disp and y_scale != 1.0) else disp_s
-        aic, bic = _glm_aic_bic(family, y_work, mu, w, dev_s, 0, n, y_scale=y_scale)
-        return {
-            "beta": np.empty(0),
-            "se": np.empty(0),
-            "stat": np.empty(0),
-            "p": np.empty(0),
-            "vcov": np.empty((0, 0)),
-            "vcov_s": np.empty((0, 0)),
-            "keep_idx": [],
-            "rank": 0,
-            "disp": disp,
-            "disp_s": disp_s,
-            "dev_s": dev_s,
-            "y_scale": y_scale,
-            "est_disp": est_disp,
-            "fitted": mu * y_scale,
-            "linear_pred": eta * y_scale,
-            "deviance": dev_final,
-            "aic": aic,
-            "bic": bic,
-            "df_resid": df_r,
-            "hat": np.zeros(n),
-            "res_raw": (y_work - mu) * y_scale,
-            "res_dev": res_dev_s * y_scale,
-            "res_pear": pear_s * y_scale,
-            "res_dev_s": res_dev_s,
-            "res_pear_s": pear_s,
-            "res_work": ((y_work - mu) / _dmu_deta(link, eta, mu)) * y_scale,
-        }
-
-    for _it in range(max_iter):
-        v_mu = _family_var(family, mu)
-        dmu = _dmu_deta(link, eta, mu)
-        wt = w * (dmu ** 2) / v_mu
-        wt = np.maximum(wt, 1e-14)
-        z_resp = (eta - off_work) + (y_work - mu) / dmu
-        sq_wt = np.sqrt(wt)
-        try:
-            beta_new, *_ = np.linalg.lstsq(Xa * sq_wt[:, None], z_resp * sq_wt, rcond=None)
-        except np.linalg.LinAlgError:
-            break
-
-        step_dir = beta_new - beta_a
-        scale = 1.0
-        accepted = False
-        for _halve in range(25):
-            cand = beta_a + scale * step_dir
-            eta_c = Xa @ cand + off_work
-            if _valid_eta(family, link, eta_c):
-                mu_c = _link_inv(link, eta_c)
-                if _valid_mu(family, mu_c):
-                    dev_c = float(np.sum(_dev_resids_vec(family, y_work, mu_c, w)))
-                    if math.isfinite(dev_c) and (
-                        (_it == 0 and not use_start) or dev_c <= dev_old + 1e-6 or np.max(np.abs(scale * step_dir)) < tol
-                    ):
-                        beta_a = cand
-                        eta = eta_c
-                        mu = mu_c
-                        rel = abs(dev_c - dev_old) / (0.1 + abs(dev_c))
-                        dev_old = dev_c
-                        accepted = True
-                        break
-            scale *= 0.5
-        if not accepted:
-            break
-        if scale == 1.0 and rel < tol:
-            break
-
-    eta = Xa @ beta_a + off_work
-    mu = _link_inv(link, eta)
+    res = fit_glm_irls(
+        Xs,
+        y_work,
+        family=family,
+        link=link,
+        weights=w,
+        offset=off_work,
+        max_iter=max_iter,
+        tol=tol,
+        has_intercept=has_intercept,
+        check_cancelled=jasp.check_cancelled,
+    )
+    keep_idx = list(res.keep_idx or [])
+    rank = int(res.rank)
+    eta = res.eta
+    mu = res.fitted
     d_i_s = _dev_resids_vec(family, y_work, mu, w)
-    dev_s = float(np.sum(d_i_s))
-    v_mu = _family_var(family, mu)
-    dmu = _dmu_deta(link, eta, mu)
-    wt = np.maximum(w * (dmu ** 2) / v_mu, 1e-14)
-    sq_wt = np.sqrt(wt)
-    Q, R = np.linalg.qr(Xa * sq_wt[:, None], mode="reduced")
-    R_inv = np.linalg.inv(R)
-    xtwx_inv_s = R_inv @ R_inv.T
-    hat = np.sum(Q ** 2, axis=1)
+    dev_s = float(res.deviance)
+    v_mu = np.asarray(_family_var(family, mu), dtype=np.float64)
+    dmu = np.asarray(_dmu_deta(link, eta, mu), dtype=np.float64)
 
     res_pear_s = np.sqrt(w) * (y_work - mu) / np.sqrt(v_mu)
     res_dev_s = np.sign(y_work - mu) * np.sqrt(np.maximum(d_i_s, 0.0))
     res_work = ((y_work - mu) / dmu) * y_scale
     res_raw = (y_work - mu) * y_scale
 
-    df_r = n - rank
-    est_disp = family in ("gaussian", "gamma", "inverseGaussian")
-    disp_s = float(np.sum(res_pear_s ** 2) / df_r) if (est_disp and df_r > 0) else 1.0
-    vcov_a_s = disp_s * xtwx_inv_s
+    df_r = int(res.df_resid)
+    disp_s = float(res.dispersion) if est_disp else 1.0
 
     beta = np.full(p, float("nan"), dtype=np.float64)
     se = np.full(p, float("nan"), dtype=np.float64)
@@ -517,29 +230,48 @@ def _fit_edm_glm(
     pvals = np.full(p, float("nan"), dtype=np.float64)
     vcov = np.full((p, p), float("nan"), dtype=np.float64)
     vcov_s = np.full((p, p), float("nan"), dtype=np.float64)
+    hat = np.zeros(n, dtype=np.float64)
 
-    se_a_s = np.sqrt(np.maximum(np.diag(vcov_a_s), 0.0))
-    with np.errstate(divide="ignore", invalid="ignore"):
-        t_a = beta_a / np.where(se_a_s > 0.0, se_a_s, float("nan"))
-    p_a = (
-        2.0 * stats.t.sf(np.abs(t_a), df=max(df_r, 1))
-        if est_disp
-        else 2.0 * stats.norm.sf(np.abs(t_a))
-    )
+    if rank > 0:
+        cs_act = col_scales[keep_idx]
+        Xa = Xs[:, keep_idx]
+        beta_a = res.coef[keep_idx]
+        vcov_a_s = res.cov[np.ix_(keep_idx, keep_idx)]
+        se_a_s = res.se[keep_idx]
+        wt = np.maximum(w * (dmu ** 2) / v_mu, 1e-14)
+        Q, _ = np.linalg.qr(Xa * np.sqrt(wt)[:, None], mode="reduced")
+        hat = np.sum(Q ** 2, axis=1)
 
-    beta[keep_idx] = (beta_a * y_scale) / cs_act
-    se[keep_idx] = (se_a_s * y_scale) / cs_act
-    stat_v[keep_idx] = t_a
-    pvals[keep_idx] = p_a
-    vcov_s[np.ix_(keep_idx, keep_idx)] = vcov_a_s
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t_a = beta_a / np.where(se_a_s > 0.0, se_a_s, float("nan"))
+        p_a = (
+            2.0 * stats.t.sf(np.abs(t_a), df=max(df_r, 1))
+            if est_disp
+            else 2.0 * stats.norm.sf(np.abs(t_a))
+        )
+
+        beta[keep_idx] = (beta_a * y_scale) / cs_act
+        se[keep_idx] = (se_a_s * y_scale) / cs_act
+        stat_v[keep_idx] = t_a
+        pvals[keep_idx] = p_a
+        vcov_s[np.ix_(keep_idx, keep_idx)] = vcov_a_s
+        with np.errstate(over="ignore", invalid="ignore"):
+            sv = np.float64(y_scale) / cs_act
+            vcov[np.ix_(keep_idx, keep_idx)] = (vcov_a_s * sv[:, None]) * sv[None, :]
+
     with np.errstate(over="ignore", invalid="ignore"):
         y_sc_sq = np.float64(y_scale) ** 2
-        sv = np.float64(y_scale) / cs_act
-        vcov[np.ix_(keep_idx, keep_idx)] = (vcov_a_s * sv[:, None]) * sv[None, :]
         dev_final = float(np.float64(dev_s) * y_sc_sq) if y_scale != 1.0 else dev_s
         disp = float(np.float64(disp_s) * y_sc_sq) if (est_disp and y_scale != 1.0) else disp_s
 
-    aic, bic = _glm_aic_bic(family, y_work, mu, w, dev_s, rank, n, y_scale=y_scale)
+    aic = float(res.aic)
+    bic = float(res.bic)
+    if y_scale != 1.0 and family == "gaussian":
+        n_pos = int(np.sum(w > 0.0))
+        shift_ll = 2.0 * float(n_pos) * math.log(y_scale)
+        aic += shift_ll
+        bic += shift_ll
+
     return {
         "beta": beta,
         "se": se,
@@ -548,10 +280,10 @@ def _fit_edm_glm(
         "vcov": vcov,
         "vcov_s": vcov_s,
         "keep_idx": keep_idx,
-        "rank": int(rank),
+        "rank": rank,
         "disp": float(disp),
         "disp_s": float(disp_s),
-        "dev_s": float(dev_s),
+        "dev_s": dev_s,
         "y_scale": float(y_scale),
         "est_disp": est_disp,
         "fitted": mu * y_scale,
@@ -559,7 +291,7 @@ def _fit_edm_glm(
         "deviance": float(dev_final),
         "aic": aic,
         "bic": bic,
-        "df_resid": int(df_r),
+        "df_resid": df_r,
         "hat": hat,
         "res_raw": res_raw,
         "res_dev": res_dev_s * y_scale,

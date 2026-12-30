@@ -12,6 +12,7 @@ from pydantic import Field, model_validator
 from scipy import optimize, special
 
 import jasp
+import jasp_bayes as jbayes
 
 from ._common import (
     build_design_matrix,
@@ -138,7 +139,7 @@ def _bas_lm_impl(
     mcmc_iters: int,
     seed_val: int,
 ) -> dict[str, Any]:
-    import jaspbayes_rs as jb
+    jb = jbayes.import_jaspbayes("Bayesian Linear Regression")
 
     n = len(y)
     # Rescale extreme-scale y or X columns (>1e50 or <1e-50) to O(1) before calling jaspbayes_rs.bas_lm

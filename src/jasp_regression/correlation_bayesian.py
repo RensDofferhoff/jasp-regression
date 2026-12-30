@@ -14,7 +14,6 @@ from scipy import special, stats
 import jasp
 import jasp_bayes as jbayes
 import jasp_graphs as jg
-import jaspbayes_rs as jb
 
 from ._common import (
     correlation_matrix_grid,
@@ -23,6 +22,10 @@ from ._common import (
     safe_std,
     scatter_with_fit,
 )
+
+
+def _jb() -> Any:
+    return jbayes.import_jaspbayes("Bayesian Correlation")
 
 
 class CorrelationBayesianOptions(jasp.OptionsModel):
@@ -117,6 +120,7 @@ def _bcor_pair_base_step(
         ux, _, _ = safe_scale_vec(xv)
         uy, _, _ = safe_scale_vec(yv)
         try:
+            jb = _jb()
             if method == "pearson":
                 base = jb.pearson_bf(ux.tolist(), uy.tolist(), kappa=prior_width, alternative="two-sided", ci_level=0.95)
             elif method == "kendall":
@@ -143,6 +147,7 @@ def _bcor_pair_eval_step(
         return base
     jasp.check_cancelled()
     try:
+        jb = _jb()
         if method == "pearson":
             return jb.pearson_bf_from_stat(float(base["stat"]), n, kappa=prior_width, alternative=alt_rs, ci_level=ci_level)
         if method == "kendall":
@@ -170,7 +175,7 @@ def _bcor_spearman_impl(
         ux, _, _ = safe_scale_vec(xv)
         uy, _, _ = safe_scale_vec(yv)
         try:
-            res = jb.spearman_bf(
+            res = _jb().spearman_bf(
                 ux.tolist(),
                 uy.tolist(),
                 kappa=prior_width,
@@ -307,6 +312,7 @@ def _bcor_rob_det_step(
     alt_rs = _alt_to_rs(alternative)
     kappas = _make_rob_kappas(50)
     grid_inner = kappas[2:].tolist()
+    jb = _jb()
     batch_fn = jb.pearson_robustness_curve if method == "pearson" else jb.kendall_robustness_curve
     res = batch_fn(stat_v, n, grid_inner, alternative=alt_rs)
     bfs_r = [1.0, 1.0] + [float(v) if math.isfinite(float(v)) else 1.0 for v in res["bf10"]]
@@ -324,6 +330,7 @@ def _bcor_rob_spearman_impl(
     kappas = _make_rob_kappas(15)
     x_list = x.tolist()
     y_list = y.tolist()
+    jb = _jb()
     rob = jbayes.run_robustness_bf(
         kappas,
         lambda kp: jb.spearman_bf(
@@ -369,6 +376,7 @@ def _bcor_seq_det_step(
     checkpoints = jbayes.sequential_checkpoints(
         n, min_n=3, max_points=250 if n <= 250 else 148, dense_prefix=28
     )
+    jb = _jb()
     batch_fn = jb.pearson_sequential if method == "pearson" else jb.kendall_sequential
     res = batch_fn(
         x.tolist(),
@@ -402,7 +410,7 @@ def _bcor_seq_spearman_impl(
             return None
         ux, _, _ = safe_scale_vec(xs)
         uy, _, _ = safe_scale_vec(ys)
-        return jb.spearman_bf(
+        return _jb().spearman_bf(
             ux.tolist(),
             uy.tolist(),
             kappa=prior_width,
@@ -753,7 +761,7 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
                 p1 = Q_poly[:, 1]
                 p2 = Q_poly[:, 2]
                 try:
-                    bres = jb.bas_lm(
+                    bres = _jb().bas_lm(
                         uy.tolist(),
                         [p1.tolist(), p2.tolist()],
                         names=["p1", "p2"],
