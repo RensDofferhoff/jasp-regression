@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 import math
+import secrets
 from typing import Any, Sequence
 
 import altair as alt
@@ -612,6 +613,85 @@ def _plot_marginal_posterior(
     )
 
 
+def _model_search_order(
+    which_mat: np.ndarray,
+    nuis_flags: Sequence[bool],
+    groups: Sequence[Sequence[int]] | None = None,
+) -> np.ndarray:
+    """Canonical deterministic Model Search Order (reflected binary Gray-code traversal over free terms).
+
+    `jaspbayes_rs` returns models sorted by descending posterior probability (Model Rank).
+    Gray-code order restores a true model-space search order starting at the Null model (order 1)
+    and stepping one free term at a time through the hypercube, matching BAS's search-order
+    cumulative probability diagnostic.
+    """
+    n_models, p_tot = which_mat.shape
+    if n_models <= 1:
+        return np.arange(n_models, dtype=np.int64)
+
+    if groups:
+        free_cols = [
+            g[0] + 1
+            for g in groups
+            if g and (g[0] + 1) < p_tot and not nuis_flags[g[0] + 1]
+        ]
+    else:
+        free_cols = [k for k in range(1, p_tot) if not nuis_flags[k]]
+
+    if not free_cols:
+        return np.arange(n_models, dtype=np.int64)
+
+    ranks: list[tuple[int, int]] = []
+    for m_idx in range(n_models):
+        g_code = 0
+        for bit_i, col_k in enumerate(free_cols):
+            if which_mat[m_idx, col_k] > 0:
+                g_code |= 1 << bit_i
+        # Inverse Gray code maps reflected binary code back to canonical traversal index
+        b_idx = 0
+        tmp = g_code
+        while tmp:
+            b_idx ^= tmp
+            tmp >>= 1
+        ranks.append((b_idx, m_idx))
+    ranks.sort(key=lambda t: t[0])
+    return np.array([m_idx for _, m_idx in ranks], dtype=np.int64)
+
+
+def _bernoulli_quantile_residuals(
+    y_obs: np.ndarray,
+    p_hat: np.ndarray,
+    seed: int,
+) -> np.ndarray:
+    """Dunn & Smyth (1996) randomized quantile residuals for binary Bernoulli outcomes.
+
+    Uses a portable Park-Miller-Stockmeyer MINSTD LCG (`a = 48271, m = 2^31 - 1`, exact in
+    IEEE-754 53-bit double arithmetic) so seeded runs produce identical N(0, 1) quantile
+    residuals across Python NG and R NG.
+    """
+    y = np.asarray(y_obs, dtype=np.float64)
+    p = np.clip(np.asarray(p_hat, dtype=np.float64), 1e-12, 1.0 - 1e-12)
+    n = len(y)
+    if n == 0:
+        return np.empty(0, dtype=np.float64)
+
+    m = 2147483647
+    a = 48271
+    s = (abs(int(seed)) % (m - 1)) + 1
+    for _ in range(5):
+        s = (a * s) % m
+    v = np.empty(n, dtype=np.float64)
+    for i in range(n):
+        s = (a * s) % m
+        v[i] = s / float(m)
+
+    lo = np.where(y > 0.5, 1.0 - p, 0.0)
+    hi = np.where(y > 0.5, 1.0, 1.0 - p)
+    u = np.clip(lo + (hi - lo) * v, 1e-15, 1.0 - 1e-15)
+    out = np.asarray(stats.norm.ppf(u), dtype=np.float64)
+    return np.where(np.isfinite(y) & np.isfinite(p), out, float("nan"))
+
+
 def emit_bas_report(
     report: jasp.Report,
     *,
@@ -1089,19 +1169,32 @@ def emit_bas_report(
             report.plot("modelComplexityPlot", "Model Complexity: Log(P(data|M)) vs. Size", plt, width=460, height=300)
 
     if opts.modelProbabilitiesPlot:
-        sp = np.sort(post_probs)[::-1]
-        cum = np.cumsum(sp)
-        mp_df = pl.DataFrame({"rank": list(range(1, len(cum) + 1)), "cum_p": cum.tolist()})
-        x_e = alt.X("rank:Q", title="Model Rank", axis=alt.Axis(tickMinStep=1))
-        y_e = alt.Y("cum_p:Q", title="Cumulative Model Probability", scale=alt.Scale(domain=[0.0, 1.0]))
+        search_ord = _model_search_order(which_mat, nuis_flags, groups)
+        cum = np.cumsum(post_probs[search_ord])
+        n_m = len(cum)
+        mp_df = pl.DataFrame({"order": list(range(1, n_m + 1)), "cum_p": cum.tolist()})
+        x_scale = (
+            alt.Scale(domain=[0.5, 1.5], zero=False, nice=False)
+            if n_m <= 1
+            else alt.Scale(zero=False, nice=False, padding=12)
+        )
+        x_e = alt.X("order:Q", title="Model Search Order", axis=alt.Axis(tickMinStep=1), scale=x_scale)
+        y_e = alt.Y(
+            "cum_p:Q",
+            title="Cumulative Probability",
+            axis=alt.Axis(values=[0.0, 0.25, 0.5, 0.75, 1.0], format=".2f"),
+            scale=alt.Scale(domain=[-0.05, 1.05], nice=False),
+        )
         plt = alt.layer(
-            alt.Chart(mp_df).mark_line(strokeWidth=2.0, clip=True).encode(x=x_e, y=y_e),
-            alt.Chart(mp_df).mark_point(filled=True, size=45, clip=True).encode(
+            alt.Chart(mp_df)
+            .mark_line(strokeWidth=2.0, interpolate="monotone", clip=True)
+            .encode(x=x_e, y=y_e, order=alt.Order("order:Q")),
+            alt.Chart(mp_df).mark_point(filled=True, size=55, clip=True).encode(
                 x=x_e,
                 y=y_e,
                 tooltip=[
-                    alt.Tooltip("rank:Q", title="Rank"),
-                    alt.Tooltip("cum_p:Q", format=".4f", title="Cumulative P"),
+                    alt.Tooltip("order:Q", format="d", title="Model Search Order"),
+                    alt.Tooltip("cum_p:Q", format=".4f", title="Cumulative Probability"),
                 ],
             ),
         ).properties(width=460, height=300)
@@ -1120,12 +1213,21 @@ def emit_bas_report(
         report.plot("residualsVsFittedPlot", "Residuals vs. Fitted (Model Averaged)", plt, width=460, height=320)
 
     if opts.qqPlot:
+        if is_logistic:
+            qq_seed = int(opts.seed) if opts.setSeed else (secrets.randbelow(2147483646) + 1)
+            qq_vals = _bernoulli_quantile_residuals(y_obs, cond_data["fitted_bma"], qq_seed)
+            qq_y_label = "Quantile Residuals"
+            qq_std = False
+        else:
+            qq_vals = cond_data["resid_bma"]
+            qq_y_label = "Standardized Residuals"
+            qq_std = True
         plt = jg.qq_plot(
-            cond_data["resid_bma"],
+            qq_vals,
             row_ids=rids,
             x_label="Theoretical Quantiles",
-            y_label="Standardized Residuals",
-            standardize=True,
+            y_label=qq_y_label,
+            standardize=qq_std,
             width=440,
             height=320,
         )

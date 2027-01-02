@@ -1039,3 +1039,151 @@ def test_reg_py_p0_mcmc_matched_inclusion_bf_m_odds_and_true_null_top(tmp_path: 
         if p_in >= 1.0 - 1e-12:
             assert bf_excl == 0.0 and bf_excl != 1.0, f"{name} with P(incl|data)=1 must not emit BF_excl=1.0"
 
+
+def test_wave1_p0_bas_cumulative_model_probs_search_order_and_padding(tmp_path: Path) -> None:
+    """Wave 1 P0 (blin_clean_jzs_bas_plots__07): Cumulative Model Probabilities plot.
+
+    Verifies:
+    1. Plots cumulative posterior probability over Model Search Order (not descending Model Rank),
+       so even when the full model has P(M|data) ~ 1.0 the curve starts at ~0 and rises into an S-curve.
+    2. X-axis is titled 'Model Search Order' with integer tickMinStep=1; Y-axis is titled
+       'Cumulative Probability' with padded domain [-0.05, 1.05] (nice=False) so dots at 0 and 1
+       are never clipped even with clip=True.
+    3. Single-model degenerate case (all predictors nuisance) also renders cleanly.
+    """
+    rng = np.random.default_rng(601)
+    n = 120
+    x1 = rng.normal(size=n)
+    x2 = rng.normal(size=n)
+    x3 = rng.normal(size=n)
+    y = 2.0 + 1.5 * x1 - 1.2 * x2 + 0.9 * x3 + rng.normal(scale=0.35, size=n)
+    df = pl.DataFrame({"y": y, "x1": x1, "x2": x2, "x3": x3})
+
+    res = jt.run(
+        RegressionLinearBayesian,
+        df,
+        {
+            "dependent": "y",
+            "covariates": ["x1", "x2", "x3"],
+            "priorRegressionCoefficients": "jzs",
+            "jzsRScale": 0.354,
+            "modelPrior": "betaBinomial",
+            "modelProbabilitiesPlot": True,
+            "qqPlot": True,
+            "setSeed": True,
+            "seed": 601,
+        },
+        tmp_path=tmp_path / "blin_cum_probs",
+    )
+    jt.assert_no_leaked_tokens(res.document, check_ids=True)
+
+    spec = res.plot("modelProbabilitiesPlot").spec
+    assert len(spec["layer"]) == 2
+    ds_rows = next(iter(spec["datasets"].values()))
+    orders = [row["order"] for row in ds_rows]
+    cum_ps = [float(row["cum_p"]) for row in ds_rows]
+    assert orders == list(range(1, 9))
+    # Null model is order 1 (cum_p << 0.5), rising monotonically to 1.0 (not a flat y=1 rank line)
+    assert cum_ps[0] < 0.01
+    assert cum_ps[-1] == pytest.approx(1.0, abs=1e-9)
+    assert all(cum_ps[i] <= cum_ps[i + 1] + 1e-12 for i in range(len(cum_ps) - 1))
+
+    line_enc = spec["layer"][0]["encoding"]
+    assert line_enc["x"]["title"] == "Model Search Order"
+    assert line_enc["x"]["axis"]["tickMinStep"] == 1
+    assert line_enc["x"]["scale"]["zero"] is False
+    assert line_enc["y"]["title"] == "Cumulative Probability"
+    assert line_enc["y"]["scale"]["domain"] == [-0.05, 1.05]
+    assert line_enc["y"]["scale"]["nice"] is False
+    assert spec["layer"][0]["mark"]["interpolate"] == "monotone"
+    assert spec["layer"][0]["mark"]["clip"] is True
+    assert spec["layer"][1]["mark"]["clip"] is True
+
+    # Bayesian linear Q-Q plot keeps Standardized Residuals
+    qq_spec = res.plot("qqPlot").spec
+    assert qq_spec["layer"][1]["encoding"]["y"]["title"] == "Standardized Residuals"
+
+    # Single-model edge case (only nuisance predictor -> 1 model)
+    res_one = jt.run(
+        RegressionLinearBayesian,
+        df,
+        {
+            "dependent": "y",
+            "covariates": ["x1"],
+            "modelTerms": [{"components": ["x1"], "isNuisance": True}],
+            "modelProbabilitiesPlot": True,
+        },
+        tmp_path=tmp_path / "blin_cum_one",
+    )
+    sp1 = res_one.plot("modelProbabilitiesPlot").spec
+    assert sp1["layer"][0]["encoding"]["x"]["scale"]["domain"] == [0.5, 1.5]
+
+
+def test_wave1_p0_blog_qq_plot_continuous_quantile_residuals(tmp_path: Path) -> None:
+    """Wave 1 P0 (blog_tricky_names_robust__01): Bayesian Logistic Regression Q-Q Plot.
+
+    Verifies:
+    1. Emits Dunn & Smyth (1996) randomized quantile residuals ('Quantile Residuals') instead of
+       bimodal binary response residuals Y - p_hat.
+    2. Residuals are continuous (no large binary gap around 0) and closely track the y=x normal
+       reference diagonal (r > 0.95).
+    3. Seeded runs are bit-for-bit reproducible; unseeded runs succeed without error; D11 tokens
+       never leak into plot labels or tooltips.
+    """
+    rng = np.random.default_rng(704)
+    n = 80
+    x1 = rng.normal(size=n)
+    x2 = rng.normal(size=n)
+    arm = np.where(rng.normal(size=n) > 0.0, "Zebra", "Alpha")
+    eta = 0.2 + 0.6 * x1 - 0.5 * x2 + np.where(arm == "Alpha", 0.4, -0.4)
+    y_bin = np.where(rng.uniform(size=n) < 1.0 / (1.0 + np.exp(-eta)), "Yes", "No")
+    df = pl.DataFrame({"Outcome?": y_bin, "Dosage [mg]": x1, "Pre-Test \u03bc": x2, "Arm (\u03b1/\u03b2)": arm})
+
+    opts = {
+        "dependent": "Outcome?",
+        "covariates": ["Dosage [mg]", "Pre-Test \u03bc"],
+        "factors": ["Arm (\u03b1/\u03b2)"],
+        "modelTerms": [
+            {"components": ["Dosage [mg]"], "isNuisance": False},
+            {"components": ["Pre-Test \u03bc"], "isNuisance": False},
+            {"components": ["Arm (\u03b1/\u03b2)"], "isNuisance": False},
+        ],
+        "priorRegressionCoefficients": "robust",
+        "modelPrior": "betaBinomial",
+        "qqPlot": True,
+        "setSeed": True,
+        "seed": 704,
+    }
+    r1 = jt.run(RegressionLogisticBayesian, df, opts, tmp_path=tmp_path / "blog_qq_1", encoded=True)
+    r2 = jt.run(RegressionLogisticBayesian, df, opts, tmp_path=tmp_path / "blog_qq_2", encoded=True)
+    jt.assert_no_leaked_tokens(r1.document, check_ids=True)
+
+    sp1 = r1.plot("qqPlot").spec
+    sp2 = r2.plot("qqPlot").spec
+    assert sp1["layer"][1]["encoding"]["y"]["title"] == "Quantile Residuals"
+
+    pts1 = next(v for v in sp1["datasets"].values() if isinstance(v, list) and v and "sample" in v[0])
+    pts2 = next(v for v in sp2["datasets"].values() if isinstance(v, list) and v and "sample" in v[0])
+    samp1 = np.array([row["sample"] for row in pts1], dtype=np.float64)
+    theo1 = np.array([row["theoretical"] for row in pts1], dtype=np.float64)
+    samp2 = np.array([row["sample"] for row in pts2], dtype=np.float64)
+
+    # Exact seeded reproducibility
+    assert np.allclose(samp1, samp2, rtol=0.0, atol=1e-12)
+    assert np.all(np.isfinite(samp1))
+    # Continuous around zero (no bimodal binary gap between -0.85 and +0.65)
+    interior = samp1[(samp1 > -0.6) & (samp1 < 0.6)]
+    assert len(interior) >= 15, f"Expected continuous residuals near 0, got only {len(interior)} points"
+    # Closely tracks y = x theoretical normal quantiles
+    qq_corr = float(np.corrcoef(theo1, samp1)[0, 1])
+    assert qq_corr > 0.95, f"Quantile residuals should track normal diagonal closely, got r={qq_corr:.4f}"
+
+    # Unseeded run also works cleanly
+    r_unseeded = jt.run(
+        RegressionLogisticBayesian,
+        df,
+        {**opts, "setSeed": False},
+        tmp_path=tmp_path / "blog_qq_unseeded",
+    )
+    assert r_unseeded.plot("qqPlot") is not None
+
