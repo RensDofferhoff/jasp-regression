@@ -1187,3 +1187,153 @@ def test_wave1_p0_blog_qq_plot_continuous_quantile_residuals(tmp_path: Path) -> 
     )
     assert r_unseeded.plot("qqPlot") is not None
 
+
+def test_wave6_p0_bcor_matrix_multi_method_labels_single_legend(tmp_path: Path) -> None:
+    """Wave 6 P0 (bcor_clean_matrix_plots__00): multi-method posteriors, row/col labels, single legend."""
+    rng = np.random.default_rng(501)
+    n = 70
+    x1 = rng.normal(10.0, 2.0, size=n)
+    x2 = rng.normal(20.0, 3.0, size=n)
+    y = 5.0 + 0.8 * x1 - 0.1 * x2 + rng.normal(0.0, 2.5, size=n)
+    df = pl.DataFrame({"y": y, "x1": x1, "x2": x2})
+
+    res = jt.run(
+        CorrelationBayesian,
+        df,
+        {
+            "variables": ["y", "x1", "x2"],
+            "pearson": True,
+            "kendall": True,
+            "matrixPlot": True,
+            "matrixPlotDensity": True,
+            "matrixPlotPosterior": True,
+            "priorWidth": 1.0,
+        },
+        tmp_path=tmp_path / "bcor_mat_w6",
+        encoded=True,
+    )
+    jt.assert_no_leaked_tokens(res.document, check_ids=True)
+    spec = res.plot("matrixPlot").spec
+
+    # Shared color + strokeDash scale and legend -> single combined legend, zero duplicate legends
+    assert spec["resolve"]["scale"]["color"] == "shared"
+    assert spec["resolve"]["scale"]["strokeDash"] == "shared"
+    assert spec["resolve"]["legend"]["color"] == "shared"
+    assert spec["resolve"]["legend"]["strokeDash"] == "shared"
+
+    # Row 0 top column titles
+    top_titles = [cell["title"]["text"] for cell in spec["vconcat"][0]["hconcat"]]
+    assert top_titles == ["y", "x1", "x2"]
+
+    # Col 0 left row labels
+    left_row0 = spec["vconcat"][0]["hconcat"][0]["layer"][0]["encoding"]["y"]["axis"]["title"]
+    left_row1 = spec["vconcat"][1]["hconcat"][0]["layer"][0]["encoding"]["y"]["axis"]["title"]
+    left_row2 = spec["vconcat"][2]["hconcat"][0]["layer"][0]["encoding"]["y"]["axis"]["title"]
+    assert left_row0 == ["y", "Density"]
+    assert left_row1 == ["x1", "Density"]
+    assert left_row2 == ["x2", "Density"]
+
+    # All 3 lower-triangle cells contain both Pearson's rho and Kendall's tau curves
+    for r_i, c_j in ((1, 0), (2, 0), (2, 1)):
+        cell = spec["vconcat"][r_i]["hconcat"][c_j]
+        ds_name = (cell["layer"][0].get("data") or cell["data"])["name"]
+        curves = {row["curve"] for row in spec["datasets"][ds_name]}
+        assert curves == {"Pearson's \u03c1", "Kendall's \u03c4"}
+
+
+def test_wave6_p0_bcor_robustness_kappa_presets_and_log_ticks(tmp_path: Path) -> None:
+    """Wave 6 P0 (bcor_tricky_names__03): stretched-beta kappa labels, exact presets, clean log y-ticks."""
+    import json
+    rng = np.random.default_rng(504)
+    n = 60
+    x = rng.normal(50.0, 12.0, size=n)
+    y = 140.0 + 1.8 * x + rng.normal(0.0, 10.0, size=n)
+    df = pl.DataFrame({"Response (ms)": y, "Dosage [mg]": x})
+
+    res = jt.run(
+        CorrelationBayesian,
+        df,
+        {
+            "variables": ["Response (ms)", "Dosage [mg]"],
+            "pearson": True,
+            "priorWidth": 1.0,
+            "variablePairs": [["Response (ms)", "Dosage [mg]"]],
+            "pairsMethod": "pearson",
+            "bfRobustnessPlot": True,
+            "bfRobustnessPlotAdditionalInfo": True,
+        },
+        tmp_path=tmp_path / "bcor_rob_w6",
+        encoded=True,
+    )
+    jt.assert_no_leaked_tokens(res.document, check_ids=True)
+    spec = res.plot("bfRob_1").spec
+    spec_json = json.dumps(spec, ensure_ascii=False)
+
+    assert "Cauchy" not in spec_json
+    assert "\u221a2" not in spec_json
+    assert "Stretched beta prior width \u03ba" in spec_json
+
+    main_layers = spec["vconcat"][1]["layer"]
+    line_layer = next(ly for ly in main_layers if ly["mark"]["type"] == "line")
+    pts_layer = next(ly for ly in main_layers if ly["mark"]["type"] == "point")
+    assert line_layer["encoding"]["x"]["title"] == "Stretched beta prior width \u03ba"
+    assert "labelExpr" in line_layer["encoding"]["y"]["axis"]
+
+    # Markers must include exact User prior at kappa=1.0 (not snapped to 1.019), Wide (1.5), Ultrawide (2.0)
+    m_rows = spec["datasets"][pts_layer["data"]["name"]]
+    kappas = [float(r["kappa"]) for r in m_rows]
+    labels = [str(r["label"]) for r in m_rows]
+    assert any(abs(k - 1.0) < 1e-9 and lbl.startswith("User prior") for k, lbl in zip(kappas, labels))
+    assert any(abs(k - 1.5) < 1e-9 and "Wide" in lbl for k, lbl in zip(kappas, labels))
+    assert any(abs(k - 2.0) < 1e-9 and "Ultrawide" in lbl for k, lbl in zip(kappas, labels))
+    # No duplicate/overlapping kappa coordinates
+    for i in range(len(kappas)):
+        for j in range(i + 1, len(kappas)):
+            assert abs(kappas[i] - kappas[j]) >= 1e-3
+
+
+def test_wave6_p0_logreg_squared_pearson_refline_and_loess(tmp_path: Path) -> None:
+    """Wave 6 P0 (logreg_hierarchical_interaction__04): y=1 reference line and non-linear LOESS trend."""
+    rng = np.random.default_rng(302)
+    n = 100
+    hours = rng.uniform(1.0, 10.0, size=n)
+    score = rng.normal(50.0, 10.0, size=n)
+    eta = -4.0 + 0.7 * hours + 0.02 * score
+    prob = 1.0 / (1.0 + np.exp(-eta))
+    passed = (rng.uniform(size=n) < prob).astype(int)
+    # Inject right-tail unexpected failures so squared Pearson residuals swing up cleanly on right tail
+    hi_idx = np.argsort(eta)[-4:]
+    passed[hi_idx] = 0
+    df = pl.DataFrame({"passed": passed, "hours": hours, "score": score})
+
+    res = jt.run(
+        RegressionLogistic,
+        df,
+        {
+            "dependent": "passed",
+            "covariates": ["hours", "score"],
+            "squaredPearsonResidualVsFittedPlot": True,
+        },
+        tmp_path=tmp_path / "logreg_sqp_w6",
+        encoded=True,
+    )
+    jt.assert_no_leaked_tokens(res.document, check_ids=True)
+    spec = res.plot("squaredPearsonPlot").spec
+    layers = spec["layer"]
+
+    # Layer 0: expected y = 1.0 horizontal reference rule
+    rule_layers = [ly for ly in layers if ly["mark"]["type"] == "rule"]
+    assert len(rule_layers) == 1
+    rule_rows = spec["datasets"][rule_layers[0]["data"]["name"]]
+    assert rule_rows == [{"y": 1.0}]
+
+    # LOESS line layer captures non-linear curve (left < 1.0, right upswing > 1.5)
+    line_layers = [ly for ly in layers if ly["mark"]["type"] == "line"]
+    assert len(line_layers) == 1
+    sm_rows = spec["datasets"][line_layers[0]["data"]["name"]]
+    ys_sm = [float(r["residual"]) for r in sm_rows]
+    assert len(ys_sm) >= 20
+    assert ys_sm[0] < 1.0
+    assert ys_sm[-1] > 1.5
+
+

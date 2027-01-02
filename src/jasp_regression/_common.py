@@ -1192,3 +1192,127 @@ def plot_optimizer_curve(
         )
     )
     return alt.layer(l_line, l_pt).properties(width=width, height=height)
+
+
+def loess_1d(
+    x: np.ndarray,
+    y: np.ndarray,
+    x_eval: np.ndarray,
+    *,
+    span: float = 0.75,
+    degree: int = 2,
+) -> np.ndarray:
+    """Cleveland 1D local-polynomial LOESS smoother with tricube weights matching R `stats::loess`."""
+    xa = np.asarray(x, dtype=np.float64)
+    ya = np.asarray(y, dtype=np.float64)
+    xe = np.asarray(x_eval, dtype=np.float64)
+    n = len(xa)
+    if n == 0:
+        return np.full(len(xe), float("nan"), dtype=np.float64)
+    n_uniq = len(np.unique(xa))
+    eff_deg = min(int(degree), max(0, n_uniq - 1))
+    q = max(min(int(math.floor(float(span) * n)), n), eff_deg + 1)
+
+    y_out = np.empty(len(xe), dtype=np.float64)
+    for i, x0 in enumerate(xe):
+        d = np.abs(xa - x0)
+        h = float(np.partition(d, q - 1)[q - 1])
+        if h <= 0.0:
+            y_out[i] = float(np.mean(ya[d == 0.0]))
+            continue
+        u = d / h
+        w = np.where(u < 1.0, (1.0 - u ** 3) ** 3, 0.0)
+        pos_mask = w > 0.0
+        n_pos = int(np.sum(pos_mask))
+        deg_i = min(eff_deg, max(0, n_pos - 1))
+        if deg_i <= 0:
+            wsum = float(np.sum(w))
+            y_out[i] = float(np.sum(w * ya) / wsum) if wsum > 0.0 else float(np.mean(ya))
+            continue
+        dx = xa[pos_mask] - x0
+        sw = np.sqrt(w[pos_mask])
+        yw = ya[pos_mask] * sw
+        X = np.column_stack([dx ** k for k in range(deg_i + 1)])
+        beta, *_ = np.linalg.lstsq(X * sw[:, None], yw, rcond=None)
+        val = float(beta[0])
+        if not math.isfinite(val):
+            wsum = float(np.sum(w[pos_mask]))
+            val = float(np.sum(w[pos_mask] * ya[pos_mask]) / wsum) if wsum > 0.0 else float(np.mean(ya))
+        y_out[i] = val
+    return y_out
+
+
+def plot_squared_pearson_residuals(
+    fitted: Sequence[float] | np.ndarray,
+    sq_pearson: Sequence[float] | np.ndarray,
+    *,
+    row_ids: Sequence[int] | np.ndarray | None = None,
+    x_label: str = "Predicted Probability",
+    y_label: str = "Squared Pearson Residuals",
+    span: float = 0.75,
+    width: int = 460,
+    height: int = 320,
+) -> alt.LayerChart | alt.Chart:
+    """Squared Pearson residuals vs. predicted probability with expected y = 1 rule and LOESS curve."""
+    x_label = jg.decode_label(x_label)
+    y_label = jg.decode_label(y_label)
+    x_arr = np.asarray(fitted, dtype=np.float64)
+    y_arr = np.asarray(sq_pearson, dtype=np.float64)
+    rids = (
+        np.asarray(row_ids, dtype=np.int64)
+        if row_ids is not None
+        else np.arange(len(x_arr), dtype=np.int64)
+    )
+    mask = np.isfinite(x_arr) & np.isfinite(y_arr)
+    xc = x_arr[mask]
+    yc = y_arr[mask]
+    rc = rids[mask]
+    if len(xc) == 0:
+        raise ValueError("plot_squared_pearson_residuals requires at least one finite observation")
+
+    x_dom = [min(0.0, float(xc.min())), max(1.0, float(xc.max()))]
+    x_enc = alt.X("fitted:Q", title=x_label, scale=alt.Scale(domain=x_dom, nice=False, padding=6))
+    y_enc = alt.Y("residual:Q", title=y_label, scale=alt.Scale(zero=True))
+
+    # Canonical z-order: [rule (y=1), circle (selectable points), line (LOESS)]
+    ref_rule = (
+        alt.Chart(pl.DataFrame({"y": [1.0]}))
+        .mark_rule(strokeDash=[5, 4], opacity=0.65, strokeWidth=1.2)
+        .encode(y=alt.Y("y:Q", title=y_label))
+    )
+
+    pt_df = pl.DataFrame(
+        {"_row_id": rc.tolist(), "fitted": xc.tolist(), "residual": yc.tolist()}
+    )
+    sel = alt.selection_point(name="jasp_select", fields=["_row_id"], toggle=True)
+    pts = (
+        alt.Chart(pt_df)
+        .mark_circle(clip=True)
+        .encode(
+            x=x_enc,
+            y=y_enc,
+            opacity=alt.when(sel).then(alt.value(0.9)).otherwise(alt.value(0.25)),
+            size=alt.when(sel).then(alt.value(65)).otherwise(alt.value(36)),
+            tooltip=[
+                alt.Tooltip("_row_id:Q", title="Row"),
+                alt.Tooltip("fitted:Q", format=".3f", title=x_label),
+                alt.Tooltip("residual:Q", format=".3f", title=y_label),
+            ],
+        )
+        .add_params(sel)
+    )
+
+    layers: list[alt.Chart] = [ref_rule, pts]
+    if len(xc) >= 4 and len(np.unique(xc)) >= 3 and float(xc.max() - xc.min()) > 0.0:
+        gx = np.linspace(float(xc.min()), float(xc.max()), 80)
+        gy = loess_1d(xc, yc, gx, span=span, degree=2)
+        ok_sm = np.isfinite(gy)
+        if int(np.sum(ok_sm)) >= 2:
+            sm_df = pl.DataFrame({"fitted": gx[ok_sm].tolist(), "residual": gy[ok_sm].tolist()})
+            layers.append(
+                alt.Chart(sm_df)
+                .mark_line(strokeWidth=2.0, clip=True)
+                .encode(x=x_enc, y=y_enc)
+            )
+
+    return alt.layer(*layers).properties(width=width, height=height)

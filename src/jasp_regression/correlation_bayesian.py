@@ -6,6 +6,7 @@ import math
 import secrets
 from typing import Any, Literal
 
+import altair as alt
 import numpy as np
 import polars as pl
 from pydantic import Field, field_validator
@@ -16,7 +17,6 @@ import jasp_bayes as jbayes
 import jasp_graphs as jg
 
 from ._common import (
-    correlation_matrix_grid,
     extract_df_with_row_ids,
     safe_scale_vec,
     safe_std,
@@ -482,6 +482,489 @@ def _compute_bcor_seq(
     return _bcor_seq_det_step(x=x, y=y, method=method, prior_width=prior_width, alternative=alternative)
 
 
+_LOG10_SUPERSCRIPT_EXPR = (
+    "'10' + replace(replace(replace(replace(replace(replace(replace(replace("
+    "replace(replace(replace(format(round(log(datum.value) / LN10), 'd'), "
+    "/-/g, '\u207b'), /0/g, '\u2070'), /1/g, '\u00b9'), /2/g, '\u00b2'), "
+    "/3/g, '\u00b3'), /4/g, '\u2074'), /5/g, '\u2075'), /6/g, '\u2076'), "
+    "/7/g, '\u2077'), /8/g, '\u2078'), /9/g, '\u2079')"
+)
+
+_BCOR_METHOD_CURVE_LABELS: dict[str, str] = {
+    "pearson": "Pearson's \u03c1",
+    "spearman": "Spearman's \u03c1",
+    "kendall": "Kendall's \u03c4",
+}
+
+
+def _build_bcor_matrix_plot(
+    columns: list[np.ndarray],
+    var_labels: list[str],
+    *,
+    show_density: bool,
+    use_ranks: bool,
+    lower_curves: dict[tuple[int, int], list[dict[str, Any]]],
+    curve_domain: list[str],
+    dash_range: list[list[int]],
+    x_domain: tuple[float, float],
+    bottom_x_title: str,
+    cell_size: int = 145,
+    max_vars: int = 6,
+) -> alt.VConcatChart | None:
+    """Build JASP's Bayesian Correlation NxN matrix grid with row/col labels, multi-method
+    lower-triangle posteriors, and at most ONE combined color+strokeDash legend."""
+    p = len(columns)
+    if p < 2:
+        return None
+    eff_p = min(p, max(2, int(max_vars)))
+    base_labels = [jg.decode_label(str(lbl)) for lbl in var_labels[:eff_p]]
+    labels = [f"Ranks of {lbl}" for lbl in base_labels] if use_ranks else base_labels
+
+    def _hist_cell(vals_raw: np.ndarray, top_lbl: str | None, row_lbl: str | None) -> alt.LayerChart | alt.Chart:
+        vals = np.asarray(vals_raw, dtype=np.float64)
+        vals = vals[np.isfinite(vals)]
+        if use_ranks and len(vals) > 0:
+            vals = stats.rankdata(vals, method="average")
+        title_kw: dict[str, Any] = {}
+        if top_lbl is not None:
+            title_kw["title"] = alt.TitleParams(text=top_lbl, anchor="middle")
+        if not show_density or len(vals) < 3 or float(np.ptp(vals)) <= 0.0:
+            if row_lbl is not None and top_lbl is None:
+                title_kw["title"] = alt.TitleParams(text=row_lbl, orient="left", anchor="middle")
+            return (
+                alt.Chart(pl.DataFrame([{"lbl": ""}]))
+                .mark_text()
+                .encode(text="lbl:N")
+                .properties(width=cell_size, height=cell_size, **title_kw)
+            )
+        sd_v = safe_std(vals, ddof=1)
+        if math.isfinite(sd_v) and sd_v > 0.0:
+            edges = jg.histogram_bin_edges(vals, bin_width_type="sturges")[0]
+        else:
+            edges = np.linspace(float(vals.min()), float(vals.max()), 11)
+        counts, bin_edges = np.histogram(vals, bins=edges, density=True)
+        hist_df = pl.DataFrame(
+            {
+                "bin_start": bin_edges[:-1].tolist(),
+                "bin_end": bin_edges[1:].tolist(),
+                "y": counts.tolist(),
+            }
+        )
+        y_ax = alt.Axis(title=[row_lbl, "Density"]) if row_lbl is not None else alt.Axis(title=None)
+        x_ax = alt.Axis(title=None)
+        bar_layer = (
+            alt.Chart(hist_df)
+            .mark_bar(opacity=0.82, strokeWidth=0.6, clip=True)
+            .encode(
+                x=alt.X("bin_start:Q", bin=alt.BinParams(binned=True), axis=x_ax),
+                x2="bin_end:Q",
+                y=alt.Y("y:Q", axis=y_ax),
+                tooltip=[
+                    alt.Tooltip("bin_start:Q", format=".3f", title="Bin Start"),
+                    alt.Tooltip("bin_end:Q", format=".3f", title="Bin End"),
+                    alt.Tooltip("y:Q", format=".4f", title="Density"),
+                ],
+            )
+        )
+        sub_layers: list[alt.Chart] = [bar_layer]
+        try:
+            kde = stats.gaussian_kde(vals)
+            gx = np.linspace(float(vals.min()), float(vals.max()), 160)
+            gy = kde(gx)
+            kde_df = pl.DataFrame({"x": gx.tolist(), "y": gy.tolist()})
+            sub_layers.append(
+                alt.Chart(kde_df)
+                .mark_line(strokeWidth=2.0, clip=True)
+                .encode(
+                    x=alt.X("x:Q", axis=x_ax),
+                    y=alt.Y("y:Q", axis=y_ax),
+                    tooltip=[
+                        alt.Tooltip("x:Q", format=".3f", title="Value"),
+                        alt.Tooltip("y:Q", format=".4f", title="Density"),
+                    ],
+                )
+            )
+        except Exception:
+            pass
+        return alt.layer(*sub_layers).properties(width=cell_size, height=cell_size, **title_kw)
+
+    def _scatter_cell(
+        xv_raw: np.ndarray,
+        yv_raw: np.ndarray,
+        top_lbl: str | None,
+    ) -> alt.LayerChart | alt.Chart:
+        xv = np.asarray(xv_raw, dtype=np.float64)
+        yv = np.asarray(yv_raw, dtype=np.float64)
+        ok = np.isfinite(xv) & np.isfinite(yv)
+        xc, yc = xv[ok], yv[ok]
+        title_kw: dict[str, Any] = {}
+        if top_lbl is not None:
+            title_kw["title"] = alt.TitleParams(text=top_lbl, anchor="middle")
+        if len(xc) < 3:
+            return (
+                alt.Chart(pl.DataFrame([{"lbl": "n < 3"}]))
+                .mark_text()
+                .encode(text="lbl:N")
+                .properties(width=cell_size, height=cell_size, **title_kw)
+            )
+        if use_ranks:
+            xc = stats.rankdata(xc, method="average")
+            yc = stats.rankdata(yc, method="average")
+        pt_df = pl.DataFrame({"x": xc.tolist(), "y": yc.tolist()})
+        x_e = alt.X("x:Q", title=None, scale=alt.Scale(zero=False))
+        y_e = alt.Y("y:Q", title=None, scale=alt.Scale(zero=False))
+        sub_layers: list[alt.Chart] = [
+            alt.Chart(pt_df).mark_circle(size=22, opacity=0.6, clip=True).encode(x=x_e, y=y_e)
+        ]
+        if float(np.ptp(xc)) > 0.0:
+            ux, mx, sx = safe_scale_vec(xc)
+            uy, my, sy = safe_scale_vec(yc)
+            if sx > 0.0:
+                sxx = float(np.dot(ux, ux))
+                slope_s = float(np.dot(ux, uy)) / sxx if sxx > 0.0 else 0.0
+                gx = [float(xc.min()), float(xc.max())]
+                gy = [
+                    my + sy * slope_s * ((gx[0] - mx) / sx),
+                    my + sy * slope_s * ((gx[1] - mx) / sx),
+                ]
+                sub_layers.append(
+                    alt.Chart(pl.DataFrame({"x": gx, "y": gy}))
+                    .mark_line(strokeWidth=1.5, clip=True)
+                    .encode(x=x_e, y=y_e)
+                )
+        return alt.layer(*sub_layers).properties(width=cell_size, height=cell_size, **title_kw)
+
+    def _post_cell(
+        rows_c: list[dict[str, Any]] | None,
+        row_lbl: str | None,
+        show_x_title: bool,
+    ) -> alt.LayerChart | alt.Chart:
+        if not rows_c:
+            title_kw: dict[str, Any] = {}
+            if row_lbl is not None:
+                title_kw["title"] = alt.TitleParams(text=row_lbl, orient="left", anchor="middle")
+            return (
+                alt.Chart(pl.DataFrame([{"lbl": ""}]))
+                .mark_text()
+                .encode(text="lbl:N")
+                .properties(width=cell_size, height=cell_size, **title_kw)
+            )
+        cdf = pl.DataFrame(rows_c)
+        max_d = float(cdf.get_column("density").max() or 1.0)
+        if not math.isfinite(max_d) or max_d <= 0.0:
+            max_d = 1.0
+        y_top = max_d * 1.1
+        y_ax = alt.Axis(title=[row_lbl, "Density"]) if row_lbl is not None else alt.Axis(title=None)
+        line = (
+            alt.Chart(cdf)
+            .mark_line(strokeWidth=1.8, clip=True)
+            .encode(
+                x=alt.X(
+                    "x:Q",
+                    title=bottom_x_title if show_x_title else None,
+                    scale=alt.Scale(domain=[float(x_domain[0]), float(x_domain[1])]),
+                ),
+                y=alt.Y("density:Q", axis=y_ax, scale=alt.Scale(domain=[0.0, y_top])),
+                color=alt.Color(
+                    "curve:N",
+                    title=None,
+                    sort=curve_domain,
+                    scale=alt.Scale(domain=curve_domain),
+                ),
+                strokeDash=alt.StrokeDash(
+                    "curve:N",
+                    title=None,
+                    sort=curve_domain,
+                    scale=alt.Scale(domain=curve_domain, range=dash_range),
+                ),
+                tooltip=[
+                    alt.Tooltip("curve:N", title="Curve"),
+                    alt.Tooltip("x:Q", format=".3f", title="Correlation"),
+                    alt.Tooltip("density:Q", format=".4f", title="Density"),
+                ],
+            )
+        )
+        return alt.layer(line).properties(width=cell_size, height=cell_size)
+
+    has_post_curves = any(bool(v) for v in lower_curves.values())
+    vrows: list[alt.HConcatChart] = []
+    for i in range(eff_p):
+        hcells: list[alt.TopLevelMixin] = []
+        for j in range(eff_p):
+            top_lbl = labels[j] if i == 0 else None
+            row_lbl = labels[i] if j == 0 else None
+            if i == j:
+                hcells.append(_hist_cell(columns[i], top_lbl=top_lbl, row_lbl=row_lbl))
+            elif i < j:
+                hcells.append(_scatter_cell(columns[j], columns[i], top_lbl=top_lbl))
+            else:
+                hcells.append(
+                    _post_cell(
+                        lower_curves.get((i, j)),
+                        row_lbl=row_lbl,
+                        show_x_title=(i == eff_p - 1),
+                    )
+                )
+        vrows.append(alt.hconcat(*hcells, spacing=6))
+
+    grid = alt.vconcat(*vrows, spacing=6)
+    if has_post_curves:
+        return grid.resolve_scale(
+            x="independent", y="independent", color="shared", strokeDash="shared"
+        ).resolve_legend(color="shared", strokeDash="shared")
+    return grid.resolve_scale(x="independent", y="independent")
+
+
+def _build_bcor_robustness_plot(
+    kappas: list[float] | np.ndarray,
+    bf10: list[float] | np.ndarray,
+    *,
+    log_bf10: list[float] | np.ndarray | None = None,
+    user_kappa: float = 1.0,
+    user_bf10: float | None = None,
+    user_log_bf10: float | None = None,
+    hypothesis: jg.Hypothesis = "two-sided",
+    bf_type: jg.BFType = "BF10",
+    show_evidence_bands: bool = True,
+    show_max_bf: bool = True,
+    show_pizza: bool = True,
+    width: int = 480,
+    height: int = 320,
+) -> alt.LayerChart | alt.VConcatChart:
+    """Stretched-beta prior width \u03ba BF robustness plot for Bayesian Correlation.
+
+    Uses correlation-specific stretched-beta width \u03ba labels, exact (un-snapped) User prior
+    and Wide (\u03ba = 1.5) / Ultrawide (\u03ba = 2) presets without duplicate overlap, and uniform
+    power-of-10 log y-axis tick formatting.
+    """
+    k_arr = np.asarray(kappas, dtype=np.float64)
+    bf_arr = np.asarray(bf10, dtype=np.float64)
+    if log_bf10 is not None:
+        log_arr = np.asarray(log_bf10, dtype=np.float64)
+    else:
+        log_arr = np.log(np.maximum(bf_arr, 1e-300))
+
+    order = np.argsort(k_arr)
+    k_arr = k_arr[order]
+    bf_arr = bf_arr[order]
+    log_arr = log_arr[order]
+
+    # Resolve exact user BF/log-BF and splice exact user_kappa into the curve to avoid 1.019 snapping.
+    uk = float(user_kappa)
+    if user_log_bf10 is not None and math.isfinite(float(user_log_bf10)):
+        u_lbf = float(user_log_bf10)
+    elif user_bf10 is not None and math.isfinite(float(user_bf10)) and float(user_bf10) > 0.0:
+        u_lbf = math.log(float(user_bf10))
+    else:
+        u_lbf = float(np.interp(uk, k_arr, log_arr))
+    if user_bf10 is not None and math.isfinite(float(user_bf10)):
+        u_bf = float(user_bf10)
+    else:
+        u_bf = math.exp(min(max(u_lbf, -745.0), 709.0))
+
+    if k_arr.size == 0 or float(np.min(np.abs(k_arr - uk))) > 1e-9:
+        k_arr = np.append(k_arr, uk)
+        bf_arr = np.append(bf_arr, u_bf)
+        log_arr = np.append(log_arr, u_lbf)
+        ord2 = np.argsort(k_arr)
+        k_arr = k_arr[ord2]
+        bf_arr = bf_arr[ord2]
+        log_arr = log_arr[ord2]
+
+    plot_bf_type: jg.BFType = bf_type
+    y_vals = [
+        jg.bf_display_value(float(bf_arr[i]), plot_bf_type, log_bf10=float(log_arr[i]))
+        for i in range(len(k_arr))
+    ]
+    if plot_bf_type != "LogBF10" and any((not math.isfinite(y)) or y <= 0.0 for y in y_vals):
+        plot_bf_type = "LogBF10"
+        y_vals = [float(v) for v in log_arr]
+
+    y_title = jg.bf_symbol(plot_bf_type, hypothesis)
+    x_max_dom = max(2.0, float(k_arr.max()))
+
+    if plot_bf_type == "LogBF10":
+        y_scale = alt.Scale(type="linear")
+        y_axis = alt.Axis(title=y_title)
+        y_band_min = min(min(y_vals), 0.0)
+        y_band_max = max(max(y_vals), 0.0)
+    else:
+        fin_pos = [v for v in y_vals if math.isfinite(v) and v > 0.0]
+        y_lo = min(min(fin_pos) if fin_pos else 1.0, 1.0)
+        y_hi = max(max(fin_pos) if fin_pos else 1.0, 1.0)
+        exp_lo = math.floor(math.log10(max(y_lo, 1e-300)))
+        exp_hi = math.ceil(math.log10(max(y_hi, 1e-300)))
+        if exp_lo == exp_hi:
+            exp_lo -= 1
+            exp_hi += 1
+        n_dec = exp_hi - exp_lo
+        step = 1 if n_dec <= 5 else (2 if n_dec <= 12 else math.ceil(n_dec / 6))
+        e_start = math.floor(exp_lo / step) * step
+        e_end = math.ceil(exp_hi / step) * step
+        tick_vals = [10.0 ** e for e in range(e_start, e_end + 1, step)]
+        y_band_min = 10.0 ** e_start
+        y_band_max = 10.0 ** e_end
+        y_scale = alt.Scale(type="log", domain=[y_band_min, y_band_max], nice=False, padding=8)
+        if max(abs(e_start), abs(e_end)) >= 4:
+            y_axis = alt.Axis(title=y_title, values=tick_vals, labelExpr=_LOG10_SUPERSCRIPT_EXPR)
+        else:
+            y_axis = alt.Axis(title=y_title, values=tick_vals, format="~g")
+
+    def _y_at_kappa(target_k: float) -> float:
+        idx_near = int(np.argmin(np.abs(k_arr - target_k)))
+        if abs(float(k_arr[idx_near]) - target_k) <= 1e-9:
+            return float(y_vals[idx_near])
+        lbf_t = float(np.interp(target_k, k_arr, log_arr))
+        if plot_bf_type == "LogBF10":
+            return lbf_t
+        bf_t = math.exp(min(max(lbf_t, -745.0), 709.0))
+        return float(jg.bf_display_value(bf_t, plot_bf_type, log_bf10=lbf_t))
+
+    curve_df = pl.DataFrame({"kappa": k_arr.tolist(), "y": y_vals})
+    x_enc = alt.X(
+        "kappa:Q",
+        title="Stretched beta prior width \u03ba",
+        scale=alt.Scale(domain=[0.0, x_max_dom], nice=False, padding=10),
+    )
+    y_enc = alt.Y("y:Q", axis=y_axis, scale=y_scale)
+
+    line = (
+        alt.Chart(curve_df)
+        .mark_line(strokeWidth=2.0, clip=True)
+        .encode(
+            x=x_enc,
+            y=y_enc,
+            tooltip=[
+                alt.Tooltip("kappa:Q", format=".3f", title="\u03ba"),
+                alt.Tooltip("y:Q", format=".3g", title=y_title),
+            ],
+        )
+    )
+
+    # Exact correlation presets: User prior, Wide (κ = 1.5), Ultrawide (κ = 2), plus optional Max BF.
+    uk_str = f"{uk:.3g}"
+    marker_rows: list[dict[str, float | str]] = [
+        {"label": f"User prior (\u03ba = {uk_str})", "kappa": uk, "y": _y_at_kappa(uk)}
+    ]
+    for preset_name, preset_k, preset_k_str in (
+        ("Wide", 1.5, "1.5"),
+        ("Ultrawide", 2.0, "2"),
+    ):
+        if preset_k <= x_max_dom + 1e-9 and abs(preset_k - uk) >= 1e-3:
+            marker_rows.append(
+                {
+                    "label": f"{preset_name} (\u03ba = {preset_k_str})",
+                    "kappa": preset_k,
+                    "y": _y_at_kappa(preset_k),
+                }
+            )
+
+    if show_max_bf:
+        if bf_type == "BF01":
+            best_idx = int(np.argmin(log_arr))
+            max_sym = jg.bf_symbol("BF01", hypothesis)
+        else:
+            best_idx = int(np.argmax(log_arr))
+            max_sym = jg.bf_symbol("BF10", hypothesis)
+        max_k = float(k_arr[best_idx])
+        max_y = float(y_vals[best_idx])
+        merged = False
+        for row in marker_rows:
+            if abs(float(row["kappa"]) - max_k) < 1e-3:
+                base_lbl = str(row["label"])
+                row["label"] = f"{base_lbl.split(' (')[0]} / Max {max_sym} (\u03ba = {max_k:.3g})"
+                merged = True
+                break
+        if not merged:
+            marker_rows.append(
+                {
+                    "label": f"Max {max_sym} (\u03ba = {max_k:.3f})",
+                    "kappa": max_k,
+                    "y": max_y,
+                }
+            )
+
+    marker_order = [str(r["label"]) for r in marker_rows]
+    markers_df = pl.DataFrame(marker_rows)
+    pts = (
+        alt.Chart(markers_df)
+        .mark_point(filled=True, size=90, clip=True)
+        .encode(
+            x="kappa:Q",
+            y="y:Q",
+            color=alt.Color(
+                "label:N",
+                title="Prior",
+                sort=marker_order,
+                legend=alt.Legend(labelLimit=260),
+            ),
+            shape=alt.Shape(
+                "label:N",
+                title="Prior",
+                sort=marker_order,
+                legend=alt.Legend(labelLimit=260),
+            ),
+            tooltip=[
+                alt.Tooltip("label:N", title="Marker"),
+                alt.Tooltip("kappa:Q", format=".3f", title="\u03ba"),
+                alt.Tooltip("y:Q", format=".3g", title=y_title),
+            ],
+        )
+    )
+
+    layers: list[alt.Chart] = [line, pts]
+    if show_evidence_bands:
+        rules_df, labels_df = jg.jeffreys_thresholds_df(
+            y_band_min, y_band_max, bf_type=plot_bf_type, hypothesis=hypothesis
+        )
+        if rules_df.height > 0:
+            null_df = rules_df.filter(pl.col("is_null"))
+            other_df = rules_df.filter(~pl.col("is_null"))
+            if other_df.height > 0:
+                layers.insert(
+                    0,
+                    alt.Chart(other_df)
+                    .mark_rule(strokeDash=[3, 3], opacity=0.35, strokeWidth=1.0)
+                    .encode(y="y:Q"),
+                )
+            if null_df.height > 0:
+                layers.insert(
+                    0,
+                    alt.Chart(null_df)
+                    .mark_rule(opacity=0.6, strokeWidth=1.2)
+                    .encode(y="y:Q"),
+                )
+        if labels_df.height > 0:
+            lbl_df = labels_df.with_columns(pl.lit(float(x_max_dom)).alias("x_edge"))
+            layers.append(
+                alt.Chart(lbl_df)
+                .mark_text(align="right", dx=-4, fontSize=9.5, opacity=0.65)
+                .encode(x="x_edge:Q", y="y:Q", text="evidence:N")
+            )
+
+    main_chart = alt.layer(*layers).properties(width=width, height=height)
+    if not show_pizza:
+        return main_chart
+
+    hdr_sym = jg.bf_symbol(bf_type, hypothesis)
+    hdr_lines = [
+        f"User prior (\u03ba = {uk_str}): {hdr_sym} = {jg.format_bf_text(u_bf, bf_type, log_bf10=u_lbf)}",
+        jg.jeffreys_evidence_label(u_bf, hypothesis),
+    ]
+    text_df = pl.DataFrame([{"line": ln, "row": idx} for idx, ln in enumerate(hdr_lines)])
+    summary = (
+        alt.Chart(text_df)
+        .mark_text(align="left", baseline="middle", fontSize=11)
+        .encode(x=alt.value(6), y=alt.Y("row:O", axis=None), text="line:N")
+        .properties(width=max(180, width - 190), height=64)
+    )
+    pizza = jg.bf_pizza(u_bf, hypothesis=hypothesis, size=76)
+    header = alt.hconcat(summary, pizza, spacing=12).resolve_scale(color="independent")
+    return alt.vconcat(header, main_chart, spacing=6).resolve_scale(
+        color="independent", shape="independent"
+    )
+
+
 @jasp.analysis("CorrelationBayesian")
 def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) -> jasp.Report:
     report = jasp.Report()
@@ -798,54 +1281,76 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
     pw_w = max(opts.plotWidth, 320)
     pw_h = max(opts.plotHeight, 240)
     if opts.matrixPlot:
-        m_first = methods[0]
         use_ranks = not opts.pearson
-        lower_panels: dict[tuple[int, int], Any] = {}
+        lower_curves: dict[tuple[int, int], list[dict[str, Any]]] = {}
+        multi_methods = len(methods) > 1
+        if multi_methods:
+            curve_domain = [_BCOR_METHOD_CURVE_LABELS[m] for m in methods]
+            dash_palette = [[1, 0], [6, 4], [2, 2]]
+            dash_range = dash_palette[: len(methods)]
+            bottom_x_title = "Correlation"
+        else:
+            curve_domain = ["Posterior", "Prior"]
+            dash_range = [[1, 0], [6, 4]]
+            bottom_x_title = stat_lbls[methods[0]]
+
+        x_dom_mat = (
+            (0.0, 1.0)
+            if opts.alternative == "greater"
+            else ((-1.0, 0.0) if opts.alternative == "less" else (-1.0, 1.0))
+        )
         if opts.matrixPlotPosterior:
             for i in range(1, min(p_len, 6)):
                 for j in range(i):
                     key = f"{j}:{i}"
-                    bf_m = eval_res[key].get(m_first)
                     rec_m = core["pairs"][key]
-                    if bf_m is not None and rec_m["n"] >= 3:
+                    if rec_m["n"] < 3:
+                        continue
+                    cell_rows: list[dict[str, Any]] = []
+                    for m in methods:
+                        bf_m = eval_res[key].get(m)
+                        if bf_m is None:
+                            continue
                         pld_m = _bcor_post_curve_step(
                             stat_v=float(bf_m["stat"]),
                             n=int(rec_m["n"]),
-                            method=m_first,
+                            method=m,
                             log_bf10=float(bf_m["log_bf10"]),
                             bf10=float(bf_m["bf10"]),
                             prior_width=prior_w,
                             alternative=opts.alternative,
                         )
-                        if pld_m is not None:
-                            lower_panels[(i, j)] = jg.prior_and_posterior(
-                                pld_m["x"],
-                                pld_m["prior"],
-                                pld_m["posterior"],
-                                bf10=float(bf_m["bf10"]),
-                                log_bf10=float(bf_m["log_bf10"]),
-                                median=float(bf_m["post_median"]),
-                                ci_lower=float(bf_m["ci_lower"]),
-                                ci_upper=float(bf_m["ci_upper"]),
-                                ci_level=opts.ciLevel,
-                                prior_at_zero=float(pld_m["prior0"]),
-                                posterior_at_zero=float(pld_m["post0"]),
-                                parameter_label=stat_lbls[m_first],
-                                hypothesis=_alt_to_rs(opts.alternative),
-                                bf_type=opts.bayesFactorType,
-                                show_pizza=False,
-                                show_savage_dickey=False,
-                                show_cri=False,
-                                width=145,
-                                height=145,
-                            )
-        grid_mp = correlation_matrix_grid(
+                        if pld_m is None:
+                            continue
+                        gx = np.asarray(pld_m["x"], dtype=np.float64)
+                        po = np.asarray(pld_m["posterior"], dtype=np.float64)
+                        if multi_methods:
+                            lbl_c = _BCOR_METHOD_CURVE_LABELS[m]
+                            for xv_c, dv_c in zip(gx.tolist(), po.tolist()):
+                                if math.isfinite(xv_c) and math.isfinite(dv_c):
+                                    cell_rows.append({"x": xv_c, "density": dv_c, "curve": lbl_c})
+                        else:
+                            pr = np.asarray(pld_m["prior"], dtype=np.float64)
+                            for xv_c, dv_c in zip(gx.tolist(), po.tolist()):
+                                if math.isfinite(xv_c) and math.isfinite(dv_c):
+                                    cell_rows.append({"x": xv_c, "density": dv_c, "curve": "Posterior"})
+                            for xv_c, dv_c in zip(gx.tolist(), pr.tolist()):
+                                if math.isfinite(xv_c) and math.isfinite(dv_c):
+                                    cell_rows.append({"x": xv_c, "density": dv_c, "curve": "Prior"})
+                    if cell_rows:
+                        lower_curves[(i, j)] = cell_rows
+
+        grid_mp = _build_bcor_matrix_plot(
             [core["cols"][v] for v in vars_list],
             disp_vars,
             show_density=opts.matrixPlotDensity,
             use_ranks=use_ranks,
-            lower_panels=lower_panels,
-            scatter_upper=True,
+            lower_curves=lower_curves,
+            curve_domain=curve_domain,
+            dash_range=dash_range,
+            x_domain=x_dom_mat,
+            bottom_x_title=bottom_x_title,
+            cell_size=145,
         )
         if grid_mp is not None:
             report.plot("matrixPlot", "Correlation Matrix Plot", grid_mp, width=480, height=440)
@@ -950,9 +1455,11 @@ def CorrelationBayesian(data: jasp.Dataset, opts: CorrelationBayesianOptions) ->
                         set_seed=opts.setSeed,
                         seed=opts.seed,
                     )
-                    rob_plt = jbayes.build_robustness_chart(
-                        rld,
-                        user_rscale=prior_w,
+                    rob_plt = _build_bcor_robustness_plot(
+                        rld["rscale"],
+                        rld["bf10"],
+                        log_bf10=rld.get("log_bf10"),
+                        user_kappa=prior_w,
                         user_bf10=float(bf_obj["bf10"]),
                         user_log_bf10=float(bf_obj["log_bf10"]),
                         hypothesis=alt_hyp,

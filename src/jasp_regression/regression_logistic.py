@@ -29,6 +29,7 @@ from ._common import (
     plot_logistic_prob,
     plot_multi_interval,
     plot_roc_or_pr_with_cutoffs,
+    plot_squared_pearson_residuals,
     remap_term_dict,
     resolve_dm_labels,
     safe_std,
@@ -1235,13 +1236,12 @@ def RegressionLogistic(data: jasp.Dataset, opts: RegressionLogisticOptions) -> j
                 report.plot(f"residualVsPredictorPlot_{j}", f"Residuals vs. {disp_map[pv]}", plt, width=460, height=320)
 
     if opts.squaredPearsonResidualVsFittedPlot:
-        plt = jg.residuals_plot(
+        plt = plot_squared_pearson_residuals(
             final["fitted"],
             final["residuals_pear"] ** 2,
             row_ids=rids,
             x_label="Predicted Probability",
             y_label="Squared Pearson Residuals",
-            zero_line=False,
             width=460,
             height=320,
         )
